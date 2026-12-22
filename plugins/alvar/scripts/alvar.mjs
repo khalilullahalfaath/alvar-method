@@ -301,9 +301,16 @@ function finalize(q) {
 function quizNext(node) {
 	let q
 	try { q = JSON.parse(read(qpath(node))) } catch {}
+	// Berkas kuis dikunci per id node, bukan per topik. Sisa dari sesi lain dengan id sama tidak boleh dianggap milik sesi ini.
+	if (q && q.file !== path.basename(needFile())) {
+		if (!q.done) die(`Berkas kuis ${node} milik sesi lain (${q.file}) dan belum selesai. Jangan ditimpa; selesaikan kuis di sesi itu dulu.`)
+		fs.rmSync(qpath(node), { force: true }); q = undefined
+	}
 	if (!q || q.done) {
 		// Gate: kuis yang sudah selesai tidak dimulai ulang diam-diam (mis. quiz-next dipanggil lagi setelah DONE).
-		if (q?.done && !REMEDIAL && !args.includes("--ulang")) return `SELESAI: kuis ${node} sudah tuntas dan dicatat. Jangan memulai kuis baru kecuali pelajar memintanya: A quiz-next ${node} --ulang (atau --remedial untuk subkonsep yang belum locked).`
+		// Berkas kuis dihapus saat DONE (hasil sudah di sesi, Ledger, map), jadi "sudah selesai" dibaca dari catatan kuis di file sesi.
+		const doneInSession = new RegExp("^### Kuis formatif " + node.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\(", "m").test(read(needFile()))
+		if ((q?.done || doneInSession) && !REMEDIAL && !args.includes("--ulang")) return `SELESAI: kuis ${node} sudah tuntas dan dicatat. Jangan memulai kuis baru kecuali pelajar memintanya: A quiz-next ${node} --ulang (atau --remedial untuk subkonsep yang belum locked).`
 		q = startQuiz(node); qsave(q)
 	}
 	if (q.pending) return `WRITE: spawn alvar-quiz-writer (prompt: "node ${node}"). Setelah selesai jalankan lagi quiz-next ${node}.`
@@ -329,6 +336,8 @@ function quizNext(node) {
 		return `WRITE: spawn alvar-quiz-writer (prompt: "node ${node}") untuk soal pengganti.`
 	}
 	const line = finalize(q)
+	// Hasil sudah tercatat di sesi, Ledger, dan map: artefak kuis (kunci jawaban) tidak perlu disimpan lagi.
+	fs.rmSync(qpath(node), { force: true })
 	// Hemat konteks: tiap giliran membaca ulang seluruh percakapan, jadi sesi dipotong per node. Semua state ada di .alvar.
 	const t = read(path.join(A, "sessions", q.file)), ok = okNodes(t)
 	const next = ok.has(node) ? declaredNodes(t)?.find((n) => !ok.has(n)) : node
