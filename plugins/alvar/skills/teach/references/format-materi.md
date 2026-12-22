@@ -79,6 +79,31 @@ Teks tebal `**Jelaskan balik**` (bukan heading) di akhir node, diikuti 2-3 butir
 
 ## 8. Bahasa dan notasi
 
+### Dua suara
+
+Susunan dan isi tidak berubah; yang dibedakan hanya bahasanya.
+
+* **Suara textbook** untuk blok inti: definisi, teorema, lema, proposisi, hukum, bukti, prosedur, spesifikasi. Formal, lengkap dengan kuantor, syarat, dan domain, sehingga bisa dirujuk seperti buku teks. Tidak disederhanakan dan tidak dicampur obrolan.
+* **Suara pengajar** untuk semua di luar blok inti: pembuka node, Intinya, Motivasi, Intuisi, pengantar dan penjelasan contoh, Konsekuensi dan batas, Jebakan, Jembatan, Versi sederhana, dan kalimat penghubung.
+
+Aturan suara pengajar:
+
+* Satu kalimat satu gagasan, umumnya di bawah 20 kata. Pecah kalimat yang memakai titik koma, tanda kurung bertumpuk, atau lebih dari satu "yang".
+* Jangan mencincang. Sebab dan akibat, atau klaim dan syaratnya, tetap dalam satu kalimat ("karena", "jadi", "kalau"). Deretan kalimat 4-5 kata sama melelahkannya dengan kalimat panjang. Batas jumlah kalimat di bagian 2 tetap berlaku.
+* Sapa dengan "kamu". Pakai kata kerja biasa dan sebut pelakunya: "kamu menggeser $w$", bukan "dilakukan pergeseran terhadap $w$".
+* Mulai dari keadaan konkret atau pertanyaannya, baru istilahnya. Istilah baru satu per satu, langsung dengan artinya.
+* Katakan dengan kata-kata sebelum memakai simbol. Intinya memuat paling banyak satu rumus pendek; rumus lengkapnya ada di blok inti.
+* Tiga simbol baru atau lebih ditulis sebagai daftar (simbol, lalu artinya), bukan satu kalimat panjang.
+* Tepat sebelum blok inti yang padat, satu kalimat biasa tentang apa yang akan dinyatakannya. Tepat sesudahnya, bila perlu, satu atau dua kalimat cara membacanya.
+* Sederhana berarti kalimatnya mudah, bukan isinya berkurang. Syarat tidak boleh hilang atau melonggar; bila tidak muat dalam kalimat mudah, tunjuk blok intinya.
+
+Contoh, Intinya:
+
+* Berat: "Bila target dibangkitkan sebagai $y=Xw+\varepsilon$ dengan galat $\varepsilon_i$ independen berdistribusi $\mathcal N(0,\sigma^2)$, maka log-likelihood dari $w$ adalah konstanta dikurangi $L(w)/(2\sigma^2)$."
+* Ringan: "Kenapa galatnya dikuadratkan? Karena kita menganggap galatnya Gauss dan independen. Di bawah anggapan itu, bobot yang paling masuk akal menurut data (MLE) sama persis dengan solusi OLS. Besar $\sigma^2$ tidak mengubahnya."
+
+### Bahasa dan simbol
+
 * Prosa ditulis dalam `language` dari frontmatter LEARNER.md (bawaan Indonesian). Istilah teknis diikuti padanan Inggris dalam kurung saat pertama muncul bila LEARNER.md memintanya.
 * **Kosakata markup tetap**, apa pun bahasanya, karena dibaca CLI, auditor, dan skrip: nama jenis label (`Definisi`, `Teorema`, `Lema`, `Contoh`, dan jenis lain di bagian 4), `**Jelaskan balik**`, `#### Rangkuman <id>`, judul callout (`Intinya`, `Contoh langsung`, `Jebakan`, `Jembatan`, `Versi sederhana`, dan seterusnya), serta penanda yang ditulis CLI (`Klarifikasi`, `Kuis formatif`, `Remedial`, `Lihat juga`). Jangan menerjemahkannya.
 * Semua simbol matematika dalam `$...$` dengan LaTeX penuh (`\mathbf`, `\operatorname`, `\begin{bmatrix}` dengan `\\`); tanpa simbol matematika Unicode. File selalu LaTeX; bila `chat_math: ascii`, CLI sendiri yang mengubahnya ke ASCII saat menampilkan di chat.

@@ -26,6 +26,19 @@ assert.match(run("### A.1\nisi\n### A.2\nisi", "lesson", "A"), /heading subkonse
 assert.match(run("### A.1 Satu\nisi\n### A.2 Dua\nisi", "lesson", "A"), /Jelaskan balik/)       // gate struktur: teach-back wajib
 assert.match(run("### A.1 Satu\nisi\n#### 1. Bagian\nisi\n### A.2 Dua\nisi" + JB, "lesson", "A"), /^ok A/) // #### tidak dianggap heading subkonsep
 assert.match(run("", "quiz-next", "A"), /belum lolos audit/)                 // gate audit
+// audit dibatasi 2 putaran, lalu koreksi diterima tanpa model; temuan terakhir tetap reassess
+const temuan = (p) => run(JSON.stringify({ issues: [{ severity: "fact", claim: "c", problem: p, fix: "f" }] }), "audit-save", "A")
+assert.match(run("", "audit-terima", "A"), /^Ditolak/)
+assert.match(temuan("satu"), /lalu audit ulang/)
+assert.match(run("", "audit-ctx", "A"), /putaran TERAKHIR/)
+assert.match(temuan("dua"), /audit-terima A/)
+assert.match(run("", "audit-ctx", "A"), /JANGAN audit ulang/)
+assert.match(run("", "next", "A"), /audit-terima A/)
+assert.match(run("", "quiz-next", "A"), /audit-terima A/)
+assert.match(run("", "audit-terima", "A"), /^ok/)
+assert.doesNotMatch(run("", "next", "A"), /audit/)
+assert.match(fs.readFileSync(path.join(S, "2026-01-01-demo.md"), "utf8"), /: dua \|[^\n]*reassess/)
+assert.match(run("", "audit-ctx", "A"), /## Materi/)                          // siklus baru setelah diterima
 assert.match(run('{"issues":[]}', "audit-save", "A"), /tidak ada masalah fakta/)
 assert.match(run("", "quiz-next", "A"), /WRITE/)
 
@@ -68,6 +81,8 @@ for (let g = 0; g < 4 && /^ASK/.test(nxt); g++) nxt = step(ask(nxt))   // soal p
 assert.match(nxt, /^TYPED/)
 const typedOut = doTyped(nxt)
 assert.match(typedOut, /BELUM LULUS/)
+const gantiCtx = run("", "quiz-ctx", "A")
+assert.match(gantiCtx, /Soal yang sudah dipakai/)
 assert.match(step(typedOut), /pengganti/)                                    // putaran 2, langsung dari typed-save
 assert.match(run(JSON.stringify(mk(slotsOf())), "quiz-save", "A"), /^ok/)
 let r = run("", "quiz-next", "A")
@@ -151,4 +166,9 @@ assert.match(run("", "plan-ctx", "--bagian=2"), /\[bagian 2\/2, selesai/)
 assert.match(run("", "plan-done"), /^ok/)
 // gate kuis ulang: --ulang memulai kuis baru secara eksplisit
 assert.doesNotMatch(run("", "quiz-next", "A", "--ulang"), /^SELESAI/)
+const ulangCtx = run("", "quiz-ctx", "A")                                    // kuis ulang: soal lama disebut, kunci dan penilaiannya tidak dikirim
+assert.match(ulangCtx, /sudah dipakai[\s\S]*Soal single/); assert.doesNotMatch(ulangCtx, /Jawaban benar:|Jawaban pelajar/)
+// remedial/pengganti: hanya subkonsep yang dituju yang utuh
+const stq = JSON.parse(fs.readFileSync(qf, "utf8")); stq.pending.slots = [{ type: "single", angle: "membedakan", concept: "A.2" }]; fs.writeFileSync(qf, JSON.stringify(stq))
+assert.match(run("", "quiz-ctx", "A"), /### A\.1 Satu\n\n[\s\S]*### A\.2 Dua\nisi[\s\S]*1 subkonsep lain/)
 console.log("smoke ok")

@@ -84,6 +84,27 @@ const needFile = () => sessionFile() ?? die("File sesi tidak ditemukan di .alvar
 const read = (f) => fs.readFileSync(f, "utf8")
 const akey = (file, node) => `${path.basename(file)}:${node}`
 const audited = (file, node) => state.audit?.[akey(file, node)]
+// Audit membaca seluruh node, jadi dibatasi. Putaran dihitung sejak materi terakhir kali lolos.
+const MAKS_AUDIT = 2
+const putaranAudit = (file, node) => audited(file, node) ? 0 : state.rounds?.[akey(file, node)] ?? 0
+const auditHabis = (file, node) => putaranAudit(file, node) >= MAKS_AUDIT
+const pesanHabis = (node) => `Batas ${MAKS_AUDIT} putaran audit ${node} tercapai. JANGAN audit ulang: koreksi temuan terakhir di file sesi, lalu jalankan A audit-terima ${node}.`
+
+// Catatan kuis lama memuat opsi, kunci, dan penilaian; penulis soal dan penilai tidak membutuhkannya.
+const tanpaKuis = (s) => stripLearnerNotes(s).split(/\n(?=(?:\*\*|#{3,4} )(?:Klarifikasi|Kuis|Remedial)\b)/).filter((x) => !/^(?:\*\*|#{3,4} )(?:Kuis|Remedial)\b/.test(x)).join("\n")
+const soalLama = (s) => [...s.matchAll(/^#### Kuis — [^\n]*\r?\n\r?\n> ([^\n]*)/gm)].map((m) => m[1].trim())
+// Subkonsep yang dituju dicetak utuh, sisanya hanya judul dan Intinya. Bila ada id yang tidak ditemukan, materi dikirim utuh.
+function fokus(materi, konsep) {
+	const potongan = materi.split(/^(?=### )/m), id = (x) => x.match(/^### (\S+?)[.:]?(?:\s|$)/)?.[1]
+	if (!konsep?.length || konsep.some((k) => !potongan.some((x) => id(x) === k))) return materi
+	let ringkas = 0
+	const isi = potongan.map((x) => {
+		if (!id(x) || konsep.includes(id(x))) return x
+		ringkas++
+		return `${x.split("\n")[0]}\n${x.match(/^> \[!abstract\][^\n]*(?:\n>[^\n]*)*/m)?.[0] ?? ""}\n\n`
+	}).join("")
+	return ringkas ? `${isi.trimEnd()}\n\n[${ringkas} subkonsep lain sengaja hanya dicetak judul dan intinya; itu bukan kekurangan materi.]` : isi
+}
 
 function consistencyGate() {
 	const file = sessionFile()
@@ -219,7 +240,7 @@ function quizGate(node, remedial) {
 	const t = read(file)
 	const lesson = nodeSection(t, node)
 	if (!lesson) die(`Ditolak: bagian "## Node ${node}" belum ada. Tulis materinya dulu (A lesson).`)
-	if (audited(file, node) !== lessonOnly(lesson)) die(`Ditolak: materi ${node} belum lolos audit tanpa temuan (atau berubah sejak audit). Spawn alvar-auditor (node ${node}).`)
+	if (audited(file, node) !== lessonOnly(lesson)) die(`Ditolak: materi ${node} belum lolos audit tanpa temuan (atau berubah sejak audit). ${auditHabis(file, node) ? pesanHabis(node) : `Spawn alvar-auditor (node ${node}).`}`)
 	return { file, t, lesson }
 }
 
@@ -379,7 +400,8 @@ const CMDS = {
 		if (!node) die(declaredNodes(t) ? "Semua node sudah known/locked: A phase review." : "Pakai: next <node> (frontmatter sesi tidak punya nodes: [...]).")
 		dagGate(f, node)
 		const readTopic = (tp) => { const g = sessionFile(tp); return g ? read(g) : null }
-		say(`Langkah berikutnya ${node}: ${toCC(nextLessonStep(t, node, audited(f, node)))}${equivalentNote(t, node, readTopic)}`)
+		const langkah = nextLessonStep(t, node, audited(f, node))
+		say(`Langkah berikutnya ${node}: ${/audit_lesson/.test(langkah) && auditHabis(f, node) ? pesanHabis(node) : toCC(langkah)}${equivalentNote(t, node, readTopic)}`)
 	},
 	lesson() {
 		const node = pos[0]
@@ -403,20 +425,23 @@ const CMDS = {
 	"audit-ctx"() {
 		const f = needFile(), node = pos[0], t = read(f), lesson = nodeSection(t, node)
 		if (!lesson) die(`Bagian "## Node ${node}" belum ada.`)
+		if (auditHabis(f, node)) die(pesanHabis(node))
 		const done = resolvedFor(t, node)
-		sayPaged(`${AUDIT_CC}\n\n## Rencana node\n${checklistOf(t, node)}\n\n## Materi\n${stripLearnerNotes(lesson)}${done.length ? `\n\n## Sudah diperbaiki (jangan diajukan ulang)\n${done.map((d) => `- ${d}`).join("\n")}` : ""}`, `audit:${node}`)
+		const akhir = putaranAudit(f, node) === MAKS_AUDIT - 1 ? "\n\nIni putaran TERAKHIR. Pastikan koreksi putaran sebelumnya benar, dan ajukan hanya fact yang pasti." : ""
+		sayPaged(`${AUDIT_CC}${akhir}\n\n## Rencana node\n${checklistOf(t, node)}\n\n## Materi\n${lessonOnly(lesson)}${done.length ? `\n\n## Sudah diperbaiki (jangan diajukan ulang)\n${done.map((d) => `- ${d}`).join("\n")}` : ""}`, `audit:${node}`)
 	},
 	"audit-save"() {
 		needPaged(`audit:${pos[0]}`, `audit-ctx ${pos[0]}`)
 		const f = needFile(), node = pos[0]
+		if (auditHabis(f, node)) die(pesanHabis(node))
 		let t = read(f)
 		const lesson = nodeSection(t, node)
 		const out = readJson()
 		const all = Array.isArray(out.issues) ? out.issues : []
 		state.rounds ??= {}
-		const k = akey(f, node), rounds = state.rounds[k] ?? 0
+		const k = akey(f, node), rounds = putaranAudit(f, node)
 		state.rounds[k] = rounds + 1
-		const capped = rounds >= 2 // ponytail: maksimal 2 putaran audit; selanjutnya fact dicatat reassess untuk diputuskan tutor.
+		const capped = rounds + 1 >= MAKS_AUDIT // temuan putaran terakhir dicatat reassess: dikoreksi sekarang, dipastikan di fase review.
 		const facts = all.filter((i) => i.severity !== "style")
 		const styles = rounds === 0 ? all.filter((i) => i.severity === "style").slice(0, 3) : []
 		const ids = []
@@ -427,10 +452,21 @@ const CMDS = {
 			ids.push(id)
 		}
 		if (ids.length) fs.writeFileSync(f, t)
-		if (!facts.length) { state.audit ??= {}; state.audit[k] = lessonOnly(lesson) }
+		if (facts.length) delete state.audit?.[k]
+		else { state.audit ??= {}; state.audit[k] = lessonOnly(lesson); delete state.rounds[k] }
 		saveState()
 		const sn = styles.length ? `\nSaran gaya (tidak memblokir): ${styles.map((s) => s.problem).join("; ")}` : ""
-		say(facts.length ? `Audit: ${facts.length} masalah fakta (dicatat di ## Provenance):\n${facts.map((i, j) => `${ids[j]}: "${i.claim}" - ${i.problem} Saran: ${i.fix}`).join("\n")}\nKoreksi di chat dan file, lalu audit ulang.${sn}` : `Audit: tidak ada masalah fakta.${sn}`)
+		say(facts.length ? `Audit: ${facts.length} masalah fakta (dicatat di ## Provenance):\n${facts.map((i, j) => `${ids[j]}: "${i.claim}" - ${i.problem} Saran: ${i.fix}`).join("\n")}\n${capped ? pesanHabis(node) : "Koreksi di file sesi, lalu audit ulang."}${sn}` : `Audit: tidak ada masalah fakta.${sn}`)
+	},
+	// Setelah putaran terakhir, koreksi diterima tanpa audit model. Temuannya tetap reassess di Provenance, jadi capstone menunggu review.
+	"audit-terima"() {
+		const f = needFile(), node = pos[0], lesson = nodeSection(read(f), node)
+		if (!lesson) die(`Bagian "## Node ${node}" belum ada.`)
+		if (!auditHabis(f, node)) die(`Ditolak: audit-terima hanya setelah ${MAKS_AUDIT} putaran audit. Spawn alvar-auditor (node ${node}).`)
+		state.audit ??= {}; state.audit[akey(f, node)] = lessonOnly(lesson)
+		delete state.rounds[akey(f, node)]
+		saveState()
+		say(`ok: materi ${node} diterima. Temuan putaran terakhir tetap berstatus reassess di ## Provenance sampai dipastikan di fase review. Lanjut ke langkah berikutnya.`)
 	},
 	"clar-q"() { state.clarQ = stdin().trim(); saveState(); say("ok") },
 	"clar-ctx"() {
@@ -463,8 +499,9 @@ const CMDS = {
 		const node = pos[0], q = qload(node), p = q.pending
 		if (!p) die("Tidak ada soal yang perlu ditulis.")
 		const { t, lesson } = quizGate(node, q.kind === "remedial")
-		const used = q.items.map((i) => i.it.question)
-		sayPaged(`${QUIZ_CC}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${stripLearnerNotes(lesson)}\n\n## Slot\n${JSON.stringify(p.slots)}\n${p.extra}${used.length ? `\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
+		const used = [...soalLama(lesson), ...q.items.map((i) => i.it.question)]
+		const tuju = p.slots.every((s) => s.concept) ? p.slots.map((s) => s.concept) : p.concepts
+		sayPaged(`${QUIZ_CC}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${fokus(tanpaKuis(lesson), tuju)}\n\n## Slot\n${JSON.stringify(p.slots)}\n${p.extra}${used.length ? `\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
 	},
 	"quiz-save"() {
 		needPaged(`quiz:${pos[0]}`, `quiz-ctx ${pos[0]}`)
@@ -560,7 +597,7 @@ const CMDS = {
 		const q = qload(pos[0]), todo = q.items.filter((x) => isTyped(x.it) && x.answerText && !x.ans)
 		if (!todo.length) die("Tidak ada jawaban diketik yang menunggu dinilai (essay-ans dulu).")
 		const body = todo.map((x) => `### Soal ${x.n} (${x.it.type === "cloze" ? "isian" : "esai"})\n${x.it.question}\nRubrik: ${JSON.stringify(x.it.rubric)}\nContoh jawaban: ${x.it.model_answer}\nJawaban pelajar: ${x.answerText}`).join("\n\n")
-		sayPaged(`${GRADE_CC}\n\nBeberapa soal sekaligus. Untuk isian, nilai jawaban singkatnya terhadap rubrik (variasi penulisan yang sah dihitung benar). Keluaran HANYA JSON {"results": [ {"n": <nomor soal>, "pass": true|false, "criteria": [...], "feedback": "..."} ]} dengan satu entri per soal di bawah, nomor persis sama.\n\n## Materi\n${stripLearnerNotes(nodeSection(read(path.join(A, "sessions", q.file)), q.node))}\n\n## Soal yang dinilai\n${body}`, `typed:${pos[0]}`)
+		sayPaged(`${GRADE_CC}\n\nBeberapa soal sekaligus. Untuk isian, nilai jawaban singkatnya terhadap rubrik (variasi penulisan yang sah dihitung benar). Keluaran HANYA JSON {"results": [ {"n": <nomor soal>, "pass": true|false, "criteria": [...], "feedback": "..."} ]} dengan satu entri per soal di bawah, nomor persis sama.\n\n## Materi\n${fokus(tanpaKuis(nodeSection(read(path.join(A, "sessions", q.file)), q.node)), todo[0].round > 1 ? todo.map((x) => x.it.concept) : null)}\n\n## Soal yang dinilai\n${body}`, `typed:${pos[0]}`)
 	},
 	"typed-save"() {
 		needPaged(`typed:${pos[0]}`, `typed-ctx ${pos[0]}`)
@@ -586,7 +623,7 @@ const CMDS = {
 	"essay-ctx"() {
 		const q = qload(pos[0]), i = q.items.find((x) => x.n === +pos[1] && isTyped(x.it))
 		if (!i?.answerText) die("Jawaban esai belum disimpan (essay-ans).")
-		sayPaged(`${GRADE_CC}\n\n## Materi\n${stripLearnerNotes(nodeSection(read(path.join(A, "sessions", q.file)), q.node))}\n\n## Soal\n${i.it.question}\n\n## Rubrik\n${JSON.stringify(i.it.rubric)}\n\n## Contoh jawaban\n${i.it.model_answer}\n\n## Jawaban pelajar\n${i.answerText}`, `essay:${pos[0]}:${pos[1]}`)
+		sayPaged(`${GRADE_CC}\n\n## Materi\n${tanpaKuis(nodeSection(read(path.join(A, "sessions", q.file)), q.node))}\n\n## Soal\n${i.it.question}\n\n## Rubrik\n${JSON.stringify(i.it.rubric)}\n\n## Contoh jawaban\n${i.it.model_answer}\n\n## Jawaban pelajar\n${i.answerText}`, `essay:${pos[0]}:${pos[1]}`)
 	},
 	"essay-save"() {
 		needPaged(`essay:${pos[0]}:${pos[1]}`, `essay-ctx ${pos[0]} ${pos[1]}`)
