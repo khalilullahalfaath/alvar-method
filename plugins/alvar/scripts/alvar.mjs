@@ -60,9 +60,14 @@ const donePaged = (key) => { if (state.paged?.[key]) { delete state.paged[key]; 
 const today = () => new Date().toISOString().slice(0, 10)
 // JSON dari subagent memuat LaTeX. Backslash tunggal membuat JSON tak valid (\hat, \{) atau, lebih buruk, valid tapi rusak diam-diam
 // (\frac -> form feed + "rac", \theta -> tab + "heta"). Maka backslash yang memulai perintah LaTeX digandakan sebelum parse.
-// Dipertahankan: \\ yang sudah ganda, \" \/, \uXXXX, dan \n \t \r \b \f tunggal yang tidak diikuti huruf kecil (escape JSON sungguhan).
+// Dipertahankan: \\ yang sudah ganda, \" \/, \uXXXX, \t \r \b \f yang tidak diikuti huruf kecil, dan \n kecuali memulai perintah LaTeX (\nabla, \neq).
+// Blok kode tidak memuat LaTeX, jadi semua escape JSON di dalamnya dipertahankan ("```python\nx = 1\nif x:").
+const LATEX_N = "n(?:abla|eq?|eg|i|u|ot(?:in)?|mid|leq|geq|less|gtr|parallel|subseteq|supseteq|exists|earrow|warrow|onumber)(?![a-zA-Z])"
+const ESC_TEKS = new RegExp(String.raw`\\\\|\\(u[0-9a-fA-F]{4}|["\/]|(?!${LATEX_N})n|[rtbf](?![a-z]))|\\`, "g")
+const ESC_KODE = /\\\\|\\(u[0-9a-fA-F]{4}|["\/nrtbf])|\\/g
 function fixLatexEscapes(s) {
-	return s.replace(/\\\\|\\(u[0-9a-fA-F]{4}|["\/]|[nrtbf](?![a-z]))|\\/g, (m, keep) => (m === "\\\\" || keep ? m : "\\\\"))
+	const fix = (x, re) => x.replace(re, (m, keep) => (m === "\\\\" || keep ? m : "\\\\"))
+	return s.split(/(```(?:[^"\\]|\\[\s\S])*?```)/).map((x, i) => fix(x, i % 2 ? ESC_KODE : ESC_TEKS)).join("")
 }
 const readJson = () => {
 	const raw = stdin()

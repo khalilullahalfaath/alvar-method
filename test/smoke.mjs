@@ -60,8 +60,11 @@ assert.match(run(JSON.stringify({ items: [] }), "quiz-save", "A"), /REJECT/)
 const asciiSet = mk(slotsOf()); asciiSet.items[0].question = "Berapa x^2 bila x = 3?"
 assert.match(run(JSON.stringify(asciiSet), "quiz-save", "A"), /REJECT[\s\S]*harus LaTeX/)       // log wajib LaTeX
 // LaTeX dengan backslash TUNGGAL di JSON (seperti tulisan subagent): \hat tak valid, \frac \theta \beta \nabla valid tapi rusak bila tak diperbaiki
-const singleBs = JSON.stringify(mk(slotsOf())).replace(/\\\\/g, "\\")
+// Blok kode dan baris baru sebelum huruf kecil tetap baris baru, bukan perintah LaTeX
+const KODE = "Kode:\n```python\nx = 1\nif x:\n\treturn_x = x\nnu = 2\n```\nnilai x dan $\\nabla f$, $a \\neq b$?", berkode = mk(slotsOf()); berkode.reserves[1].question = KODE
+const singleBs = JSON.stringify(berkode).replace(/\\\\/g, "\\")
 assert.match(run(singleBs, "quiz-save", "A"), /^ok/)
+assert.equal(JSON.parse(fs.readFileSync(qf, "utf8")).reserves[1].question, KODE)
 
 let nxt = run("", "quiz-next", "A")
 assert.match(nxt, /^ASK/)
