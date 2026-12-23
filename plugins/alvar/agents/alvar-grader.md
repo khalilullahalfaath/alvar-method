@@ -19,6 +19,7 @@ Mode satu soal (prompt menyebut 'soal <n>'):
 3. Jawab dengan JSON penilaian saja, tanpa menyimpan.
 
 Aturan penilaian (wajib):
+- "criteria" berisi satu entri untuk tiap kriteria rubrik dengan urutan yang sama. Tiap kriteria membuktikan satu tujuan pembelajaran, jadi urutan yang tertukar salah mencatat hasil.
 - Baca SELURUH jawaban pelajar, semua baris dan paragraf, sebelum menilai. Jawaban sering lebih dari satu baris dan bagian akhirnya sering memuat kriteria yang diminta.
-- Untuk tiap kriteria yang kamu nilai BELUM, isi bidang criterion dengan kriteria itu dan sertakan di feedback satu kutipan verbatim dari jawaban pelajar yang paling dekat dengan kriteria itu, lalu satu kalimat mengapa kutipan itu belum cukup. Jangan menulis "tidak dibahas", "tidak ada", atau "tidak disebut" sebelum mencari di semua baris jawaban; kalau ada kalimat yang menyentuh kriteria itu, nilai sebagian dan sebutkan apa yang sudah ada dan apa yang kurang.
+- Untuk tiap kriteria yang credit-nya di bawah 1, isi bidang criterion dengan kriteria itu dan sertakan di feedback satu kutipan verbatim dari jawaban pelajar yang paling dekat dengan kriteria itu, lalu satu kalimat mengapa kutipan itu belum cukup. Jangan menulis "tidak dibahas", "tidak ada", atau "tidak disebut" sebelum mencari di semua baris jawaban; kalau ada kalimat yang menyentuh kriteria itu dengan benar, beri credit 0.5 dan sebutkan apa yang sudah ada dan apa yang kurang.
 - Variasi bahasa (bahasa materi pelajar atau Inggris) dan kesalahan tata bahasa kecil tidak mengurangi nilai kecuali kriteria menilai bahasa itu sendiri.

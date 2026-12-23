@@ -5,9 +5,21 @@ Satu-satunya sumber format materi. Alasan dan preferensi di baliknya ada di `.al
 ## 1. Kerangka node
 
 1. Heading `## Node <id> — <judul>` (judul dari checklist rencana).
-2. Pembuka node (sebelum `###` pertama): satu paragraf berisi apa yang dibangun node ini, pertanyaannya, dan urutan subkonsep; lalu 2-3 pertanyaan pemandu beserta bagian yang menjawab tiap pertanyaan, dan peta bacaan (jumlah bagian bernomor per subkonsep). Tanpa klaim baru; istilah didefinisikan informal di tempat, sekali.
-3. Tiap subkonsep di checklist: `### <id> <judul>`, id persis seperti di checklist, judul wajib. **[CLI]**
-4. Akhir node, berurutan: **Latihan manual (M, opsional).** dan **Tugas K (opsional).** bila checklist menyebutnya (deskripsi tugas saja, tanpa berkas kode atau kunci), lalu **Jelaskan balik** (bagian 6).
+2. **Tujuan pembelajaran**, tepat di bawah heading node. 3-7 butir; lebih dari itu berarti node terlalu besar, laporkan ke orkestrator. Bentuknya persis: **[CLI]**
+
+   ```markdown
+   > [!todo] Setelah ini kamu bisa
+   > - **B1-T1** (A.1): menentukan pasangan basa dari satu untai
+   > - **B1-T2** (A.1, A.2): menjelaskan mengapa urutannya harus dibalik
+   ```
+
+   * Id berurutan `<node>-T1`, `<node>-T2`, dan seterusnya; di dalam kurung id subkonsep yang mengajarkannya. Tiap subkonsep punya minimal satu tujuan. **[CLI]**
+   * Satu tujuan = satu kemampuan yang bisa diperiksa dengan soal, satu baris, diawali kata kerja (menghitung, menjelaskan mengapa, membedakan, membuktikan). Bukan "memahami" atau "mengetahui". Jangan menitipkan kemampuan lain di dalamnya ("..., termasuk ..."); tulis sebagai tujuan sendiri.
+   * Kuis mengikuti daftar ini, jadi tiap definisi yang dipakai, sifat, teorema, prosedur, dan pembedaan yang mudah tertukar harus tercakup. Bukti yang wajib dikuasai ditulis sebagai tujuan membuktikan.
+   * Sudah atau belum terbuktinya tujuan dicatat CLI di Ledger. Jangan mencentang di sini.
+3. Pembuka node (sebelum `###` pertama): satu paragraf berisi apa yang dibangun node ini, pertanyaannya, dan urutan subkonsep; lalu 2-3 pertanyaan pemandu beserta bagian yang menjawab tiap pertanyaan, dan peta bacaan (jumlah bagian bernomor per subkonsep). Tanpa klaim baru; istilah didefinisikan informal di tempat, sekali.
+4. Tiap subkonsep di checklist: `### <id> <judul>`, id persis seperti di checklist, judul wajib. **[CLI]**
+5. Akhir node, berurutan: **Latihan manual (M, opsional).** dan **Tugas K (opsional).** bila checklist menyebutnya (deskripsi tugas saja, tanpa berkas kode atau kunci), lalu **Jelaskan balik** (bagian 6).
 
 ## 2. Isi satu subkonsep
 

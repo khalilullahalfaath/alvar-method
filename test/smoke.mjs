@@ -24,7 +24,9 @@ const JB = "\n\n**Jelaskan balik**\n1. Mengapa?\n2. Apa yang rusak bila syaratny
 assert.match(run("### A.1 Satu\nisi" + JB, "lesson", "A"), /belum lengkap/)          // gate subkonsep
 assert.match(run("### A.1\nisi\n### A.2\nisi", "lesson", "A"), /heading subkonsep tanpa judul/) // gate struktur: judul wajib
 assert.match(run("### A.1 Satu\nisi\n### A.2 Dua\nisi", "lesson", "A"), /Jelaskan balik/)       // gate struktur: teach-back wajib
-assert.match(run("### A.1 Satu\nisi\n#### 1. Bagian\nisi\n### A.2 Dua\nisi" + JB, "lesson", "A"), /^ok A/) // #### tidak dianggap heading subkonsep
+const TJ = "> [!todo] Setelah ini kamu bisa\n> - **A-T1** (A.1): menghitung satu\n> - **A-T2** (A.2): menjelaskan mengapa dua\n> - **A-T3** (A.1, A.2): membedakan satu dan dua\n\n"
+assert.match(run("### A.1 Satu\nisi\n### A.2 Dua\nisi" + JB, "lesson", "A"), /tujuan pembelajaran\): tujuan pembelajaran harus 3-7, ada 0[\s\S]*\*\*A-T1\*\*/)
+assert.match(run(TJ + "### A.1 Satu\nisi\n#### 1. Bagian\nisi\n### A.2 Dua\nisi" + JB, "lesson", "A"), /^ok A/) // #### tidak dianggap heading subkonsep
 assert.match(run("", "quiz-next", "A"), /belum lolos audit/)                 // gate audit
 // audit dibatasi 2 putaran, lalu koreksi diterima tanpa model; temuan terakhir tetap reassess
 const temuan = (p) => run(JSON.stringify({ issues: [{ severity: "fact", claim: "c", problem: p, fix: "f" }] }), "audit-save", "A")
@@ -43,12 +45,17 @@ assert.match(run('{"issues":[]}', "audit-save", "A"), /tidak ada masalah fakta/)
 assert.match(run("", "quiz-next", "A"), /WRITE/)
 
 const qf = path.join(cwd, ".alvar", "quiz", "A.json")
-const mk = (slots) => ({ lesson_issue: "", items: slots.map((s, i) => s.type === "essay"
-	? { type: "essay", concept: s.concept ?? (i % 2 ? "A.2" : "A.1"), angle: s.angle, question: "Jelaskan A.1 dengan contoh.", rubric: ["a", "b"], model_answer: "x" }
-	: s.type === "cloze"
-	? { type: "cloze", concept: s.concept ?? (i % 2 ? "A.2" : "A.1"), angle: s.angle, question: "Nilai ____ adalah hasil dari konsep A.1.", rubric: ["a"], model_answer: "x" }
-	: { type: s.type, concept: s.concept ?? (i % 2 ? "A.2" : "A.1"), angle: s.angle, question: "Soal " + s.type + " tentang $\\frac{x_{i}^{2}}{n}$ dengan $\\theta$, $\\beta$, $\\nabla f$", options: ["a", "b", "c", "d"].map((v) => ({ label: `Pernyataan lengkap tentang konsep $\\alpha_${v}$ dalam materi`, value: v, ...((s.type === "multi" ? ["a", "b"] : ["a"]).includes(v) ? {} : { misconception: "salah paham " + v }) })), correct: s.type === "multi" ? ["a", "b"] : ["a"], explanation: "pen" }) })
-const slotsOf = () => JSON.parse(fs.readFileSync(qf, "utf8")).pending.slots
+// Set soal sah untuk tujuan yang terbuka: pilihan untuk tiap tujuan kecuali dua terakhir, satu esai untuk sisanya, satu cadangan per tujuan.
+const pilihan = (type, concept, tag = "") => ({ type, concept, angle: "membedakan", question: `Soal ${type} ${tag}${concept} tentang $\\frac{x_{i}^{2}}{n}$ dengan $\\theta$, $\\beta$, $\\nabla f$`, options: ["a", "b", "c", "d"].map((v) => ({ label: `Pernyataan lengkap tentang konsep $\\alpha_${v}$ dalam materi`, value: v, ...((type === "multi" ? ["a", "b"] : ["a"]).includes(v) ? {} : { misconception: "salah" }) })), correct: type === "multi" ? ["a", "b"] : ["a"], explanation: "KUNCI-RAHASIA" })
+const mk = (open) => {
+	const depan = open.slice(0, -2), esai = open.slice(-2), rc = esai.length > 1 ? esai : [esai[0], esai[0]]
+	return { lesson_issue: "", items: [...depan.map((c, i) => pilihan(i ? "single" : "multi", c)), { type: "essay", concept: esai[0], angle: "hitungan", question: "Jelaskan (a) satu dan (b) dua dengan contoh.", rubric: ["a", "b"], rubric_concepts: rc, model_answer: "x" }], reserves: open.map((c) => pilihan("single", c, "cadangan ")) }
+}
+const slotsOf = () => JSON.parse(fs.readFileSync(qf, "utf8")).pending.open
+assert.deepEqual(slotsOf(), ["A-T1", "A-T2", "A-T3"])
+assert.match(run("", "quiz-ctx", "A"), /Tujuan yang harus diuji\n- A-T1 \(A\.1\): menghitung satu[\s\S]*A-T3/)
+const bolong = mk(slotsOf()); bolong.items[1].rubric_concepts = ["A-T2", "A-T2"]; bolong.reserves.pop()
+assert.match(run(JSON.stringify(bolong), "quiz-save", "A"), /REJECT[\s\S]*tujuan A-T3 belum diuji[\s\S]*A-T3 harus punya tepat 1 soal cadangan/)
 assert.match(run(JSON.stringify({ items: [] }), "quiz-save", "A"), /REJECT/)
 const asciiSet = mk(slotsOf()); asciiSet.items[0].question = "Berapa x^2 bila x = 3?"
 assert.match(run(JSON.stringify(asciiSet), "quiz-save", "A"), /REJECT[\s\S]*harus LaTeX/)       // log wajib LaTeX
@@ -65,34 +72,33 @@ assert.match(items[0].opts[0], /konsep alpha_[a-d] dalam/)
 const wrongAns = Object.fromEntries(items.map((i, k) => [i.n, k ? ["tidak tahu"] : [i.opts[0]]]))
 // Perintah simpan menempelkan langkah berikutnya; tutor mengikutinya tanpa quiz-next lagi.
 const step = (out) => out.includes("\n---\nLangkah berikutnya") ? out.split("\n---\nLangkah berikutnya")[1].replace(/^[^\n]*\n/, "") : out
-nxt = step(run(JSON.stringify(wrongAns), "quiz-ans", "A"))
+const pilihOut = run(JSON.stringify(wrongAns), "quiz-ans", "A")
+assert.match(pilihOut, /hasilnya keluar setelah soal ketik dijawab/); assert.doesNotMatch(pilihOut, /KUNCI-RAHASIA|BENAR|SALAH/)   // kunci ditahan sampai esai dijawab
+nxt = step(pilihOut)
 assert.match(nxt, /^(ASK|TYPED)/)
 // soal diketik (isian dan esai) ditanyakan sekaligus; semua jawaban disimpan dalam satu panggilan, penilaian sekali jalan
 const doTyped = (r) => {
 	const ns = [...r.matchAll(/^(\d+)\) /gm)].map((m) => m[1])
 	assert.match(step(run(JSON.stringify(Object.fromEntries(ns.map((n) => [n, "jawaban saya"]))), "essay-ans", "A")), /^GRADE/)
-	const results = ns.map((n) => ({ n: +n, pass: false, criteria: [{ criterion: "a", core: true, met: false, evidence: "-" }], feedback: "kurang" }))
+	const results = ns.map((n) => ({ n: +n, pass: false, criteria: [{ criterion: "bagian satu", core: true, credit: 1, evidence: "-" }, { criterion: "bagian dua", core: true, credit: 0, evidence: "-" }], feedback: "kurang" }))
 	const asciiFb = results.map((x) => ({ ...x, feedback: "nilai x^2 salah" }))
 	assert.match(run(JSON.stringify({ results: asciiFb }), "typed-save", "A"), /REJECT[\s\S]*ASCII/)   // gate: umpan balik grader wajib LaTeX
+	assert.match(run(JSON.stringify({ results: results.map((x) => ({ ...x, criteria: x.criteria.slice(1) })) }), "typed-save", "A"), /REJECT[\s\S]*satu entri untuk tiap kriteria/)
 	return run(JSON.stringify({ results }), "typed-save", "A")
 }
-const ask = (r) => run(JSON.stringify(Object.fromEntries(JSON.parse(r.trim().split("\n").pop()).map((i) => [i.n, ["tidak tahu"]]))), "quiz-ans", "A")
-for (let g = 0; g < 4 && /^ASK/.test(nxt); g++) nxt = step(ask(nxt))   // soal pilihan bisa 5 -> dua batch AskUserQuestion
 assert.match(nxt, /^TYPED/)
 const typedOut = doTyped(nxt)
-assert.match(typedOut, /BELUM LULUS/)
-const gantiCtx = run("", "quiz-ctx", "A")
-assert.match(gantiCtx, /Soal yang sudah dipakai/)
-assert.match(step(typedOut), /pengganti/)                                    // putaran 2, langsung dari typed-save
-assert.match(run(JSON.stringify(mk(slotsOf())), "quiz-save", "A"), /^ok/)
-let r = run("", "quiz-next", "A")
-for (let g = 0; g < 6; g++) {
-	if (/^ASK/.test(r)) r = step(ask(r))
-	else if (/^TYPED/.test(r)) r = step(doTyped(r))
-	else break
-}
-assert.match(r, /^DONE/)
+assert.match(typedOut, /^Q1: (BENAR|SALAH)[\s\S]*KUNCI-RAHASIA[\s\S]*BELUM LULUS \(skor 50%\)[\s\S]*\[v\] \[inti\] bagian satu\n\[ \]/)
+// cadangan langsung keluar tanpa menulis soal lagi: T3 (bagian esai yang gagal) dan T1; T2 sudah terbukti di esai
+let r = step(typedOut)
+assert.match(r, /^ASK/)
+const cad = JSON.parse(r.trim().split("\n").pop())
+assert.deepEqual(cad.map((i) => i.q.match(/cadangan (\S+)/)[1]), ["A-T1", "A-T3"])
+const kunciAscii = "Pernyataan lengkap tentang konsep alpha_a dalam materi"
+r = step(run(JSON.stringify({ [cad[0].n]: [kunciAscii], [cad[1].n]: ["tidak tahu"] }), "quiz-ans", "A"))
+assert.match(r, /^DONE[\s\S]*\nNilai: awal \d+, akhir \d+\.[\s\S]*Status node: edge\. Tujuan terbukti: 2 dari 3\.\nBelum terbukti: A-T3 membedakan/)
 assert.doesNotMatch(r, /KONTEKS/)                                            // node belum tuntas: tidak diajak /clear
+assert.match(fs.readFileSync(path.join(M, "demo.md"), "utf8"), /\| A \| edge \| 2\/3 tujuan, nilai/)
 assert.match(run("", "quiz-next", "A"), /^SELESAI/)                          // gate: kuis selesai tidak dimulai ulang diam-diam
 assert.match(run("", "show", "plan"), /flowchart TD[\s\S]*Node status \(map\)[\s\S]*\| A \|/)
 assert.doesNotMatch(run("", "show", "plan"), /\*\*A\*\*: A\.1/)             // tanpa node: checklist tidak dicetak
@@ -104,6 +110,7 @@ const shown = run("", "show", "A")
 assert.match(shown, /### A\.1 Satu/); assert.doesNotMatch(shown, /Kuis formatif/) // materi saja, tanpa kuis
 const log = fs.readFileSync(path.join(S, "2026-01-01-demo.md"), "utf8")
 assert.match(log, /### Kuis formatif A/)
+assert.match(log, /- terpenuhi: bagian satu[\s\S]*?- Hasil: belum lulus \(skor 50%\)/)
 assert.match(log, /\$\\frac\{x_\{i\}\^\{2\}\}\{n\}\$ dengan \$\\theta\$, \$\\beta\$, \$\\nabla f\$/) // file sesi: LaTeX utuh walau JSON ber-backslash tunggal
 assert.doesNotMatch(log, /[\x08\x0c]/)                                       // tidak ada form feed / backspace dari \f \b
 assert.doesNotMatch(log, /\t(heta|rac)/)
@@ -167,8 +174,30 @@ assert.match(run("", "plan-done"), /^ok/)
 // gate kuis ulang: --ulang memulai kuis baru secara eksplisit
 assert.doesNotMatch(run("", "quiz-next", "A", "--ulang"), /^SELESAI/)
 const ulangCtx = run("", "quiz-ctx", "A")                                    // kuis ulang: soal lama disebut, kunci dan penilaiannya tidak dikirim
-assert.match(ulangCtx, /sudah dipakai[\s\S]*Soal single/); assert.doesNotMatch(ulangCtx, /Jawaban benar:|Jawaban pelajar/)
-// remedial/pengganti: hanya subkonsep yang dituju yang utuh
-const stq = JSON.parse(fs.readFileSync(qf, "utf8")); stq.pending.slots = [{ type: "single", angle: "membedakan", concept: "A.2" }]; fs.writeFileSync(qf, JSON.stringify(stq))
-assert.match(run("", "quiz-ctx", "A"), /### A\.1 Satu\n\n[\s\S]*### A\.2 Dua\nisi[\s\S]*1 subkonsep lain/)
+assert.match(ulangCtx, /Tujuan yang harus diuji\n- A-T3[^\n]*\n\n## Soal yang sudah dipakai[\s\S]*Soal single/); assert.doesNotMatch(ulangCtx, /Jawaban benar:|Jawaban pelajar/)
+// kuis ulang hanya menguji tujuan yang belum terbukti; setelah terbukti node jadi known
+assert.deepEqual(slotsOf(), ["A-T3"])
+assert.match(run(JSON.stringify(mk(["A-T3"])), "quiz-save", "A"), /^ok/)
+run(JSON.stringify({ 1: "lengkap" }), "essay-ans", "A")
+const penuh = run(JSON.stringify({ results: [{ n: 1, criteria: [{ criterion: "satu", core: true, credit: 1, evidence: "-" }, { criterion: "dua", core: true, credit: 1, evidence: "-" }], feedback: "tepat" }] }), "typed-save", "A")
+assert.match(penuh, /Nilai: awal 100, akhir 100[\s\S]*Status node: known\. Tujuan terbukti: 3 dari 3/)
+assert.match(run("", "quiz-next", "A", "--ulang"), /Semua tujuan A sudah terbukti/)
+// node lama tanpa tujuan: daftar ditulis sekali bersama kuisnya, materi tidak diaudit ulang, baris Ledger lama ikut selesai
+const sesi = () => fs.readFileSync(sessF, "utf8")
+const ledgerLama = "| B.1 | Node B | Q1x | recognition | edge |\n"
+fs.writeFileSync(sessF, sesi().replace(/\n## Provenance/, "\n## Node B — Tiga\n\n### B.1 Tiga\nisi lama\n\n## Provenance").replace(/(## Ledger\n\|[^\n]*\n\|[^\n]*\n)/, `$1${ledgerLama}`))
+assert.match(run('{"issues":[]}', "audit-save", "B"), /tidak ada masalah fakta/)
+assert.match(run("", "quiz-next", "B"), /^WRITE/)
+assert.match(run("", "quiz-ctx", "B"), /belum punya tujuan[\s\S]*B-T1, B-T2/)
+const tb = ["B-T1", "B-T2", "B-T3"], qb = mk(tb)
+assert.match(run(JSON.stringify(qb), "quiz-save", "B"), /REJECT[\s\S]*harus 3-7, ada 0/)
+qb.objectives = tb.map((t) => ({ subs: ["B.1"], text: `menghitung ${t}` }))
+assert.match(run(JSON.stringify(qb), "quiz-save", "B"), /^ok/)
+assert.match(sesi(), /## Node B — Tiga\n\n> \[!todo\] Setelah ini kamu bisa\n> - \*\*B-T1\*\* \(B\.1\): menghitung B-T1\n[\s\S]*### B\.1 Tiga\nisi lama/)
+assert.match(run("", "quiz-next", "B"), /^ASK/)                               // audit tidak basi
+run(JSON.stringify({ 1: [kunciAscii, kunciAscii.replace("_a", "_b")] }), "quiz-ans", "B"); run(JSON.stringify({ 2: "lengkap" }), "essay-ans", "B")
+assert.match(run(JSON.stringify({ results: [{ n: 2, criteria: [1, 0.5].map((credit) => ({ criterion: "k", core: true, credit, evidence: "-" })), feedback: "ok" }] }), "typed-save", "B"), /LULUS \(skor 75%\)[\s\S]*ASK[\s\S]*cadangan B-T3/)   // setengah = belum terbukti
+assert.match(run(JSON.stringify({ 3: [kunciAscii] }), "quiz-ans", "B"), /Nilai: awal 88, akhir 100[\s\S]*known/)
+assert.match(sesi(), /\| B\.1 \| Node B \| Q1x \| recognition \| locked \|/)
+assert.doesNotMatch(run("", "next", "B"), /tidak sinkron/)
 console.log("smoke ok")

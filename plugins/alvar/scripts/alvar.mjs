@@ -11,8 +11,8 @@ import { RULES } from "./rules.mjs"
 const CORE = process.env.ALVAR_CORE || path.join(os.homedir(), ".pi-learn-tools", "alvar-core.js")
 const C = await import(pathToFileURL(CORE).href)
 const {
-	composeSlots, scoreEssay, scoreMulti, conceptStatus, extractJson, insertAfterNode, isAscii, lessonOnly, nodeSection, nodeStatus,
-	upsertRow, validateItems, transferEntry, transferFor, ledgerStatus, remedialStatus, resolvedFor, nodeStatusFromFile, consistencyIssues,
+	scoreEssay, critMark, quizScore, objectiveStatus, objectivesOf, objectiveBlock, objectiveIssues, objectiveQuizErrors, scoreMulti, extractJson, insertAfterNode, isAscii, lessonOnly, nodeSection,
+	upsertRow, validateItems, transferEntry, transferFor, ledgerStatus, resolvedFor, consistencyIssues,
 	topicOf, checklistOf, flag, QUIZ_SYSTEM, GRADE_SYSTEM, CLARIFY_SYSTEM, AUDIT_SYSTEM, itemBlock, capstoneGate, shuffle,
 	ensureNodeHeading, nextLessonStep, equivalentNote, stripNodeHeading, missingSubconcepts, checklistIds, lessonStructureIssues, stripLearnerNotes,
 } = C
@@ -21,7 +21,7 @@ const CWD = process.env.ALVAR_CWD || process.cwd()
 const A = path.join(CWD, ".alvar")
 const args = process.argv.slice(2)
 const TOPIC = args.find((a) => a.startsWith("--topic="))?.slice(8)
-const REMEDIAL = args.includes("--remedial")
+const ULANG = args.includes("--ulang") || args.includes("--remedial")
 const [cmd, ...pos] = args.filter((a) => !a.startsWith("--"))
 const say = (s) => console.log(s)
 const die = (s) => { fs.writeSync(1, s + "\n"); process.exit(1) } // writeSync: console.log ke pipe Windows asinkron, exit membuang keluaran
@@ -177,7 +177,8 @@ const LATEX_QUIZ = `Notasi matematika WAJIB LaTeX dalam $...$ (mis. $x^2$, $\\su
 const latexify = (sys) => langify(ASCII_RULE.test(sys) ? sys.replace(ASCII_RULE, LATEX_QUIZ) : `${sys}\n${LATEX_QUIZ}.`)
 const GRADE_CC = latexify(GRADE_SYSTEM) + "\nBila feedback mengutip jawaban pelajar yang berupa notasi ASCII, tulis kutipan itu dalam backtick; notasi milikmu sendiri tetap LaTeX."
 const REVIEW_CC = langify(REVIEW_SYSTEM)
-const AUDIT_CC = langify(AUDIT_SYSTEM)
+const AUDIT_CC = langify(AUDIT_SYSTEM + `
+Daftar "Setelah ini kamu bisa" di awal node adalah tujuan pembelajaran dan menjadi patokan cakupan kuis. Ajukan fact bila sebuah tujuan tidak bisa dicapai dari materi node ini, isinya salah, atau tidak bisa diperiksa dengan soal ("memahami X"). Ajukan missing bila definisi yang dipakai, sifat, teorema, prosedur, atau pembedaan yang diajarkan sebagai pokok tidak tercakup tujuan mana pun. Node tanpa daftar itu adalah node lama: jangan ajukan apa pun tentang ketiadaannya.`)
 // Simbol matematika Unicode (bukan teks berbahasa apa pun) harus ditulis LaTeX.
 // ponytail: rentang huruf Yunani ikut tertolak; bila pelajar memakai bahasa Yunani, keluarkan U+0391-U+03C9 dari pola.
 const UNICODE_MATH = /[∀-⋿←-⇿Α-ω²³¹⁰-₟×÷√]/
@@ -204,6 +205,11 @@ function toAscii(s) {
 			.replace(/\\[{}]/g, (m) => m[1]).replace(/\\[,;:! ]/g, " ").replace(/[{}]/g, "").replace(/ {2,}/g, " ").trim()
 	}).replace(/\\\$/g, "$")
 }
+// Tiap kriteria esai menunjuk satu tujuan menurut urutannya, jadi jumlahnya harus sama dengan rubrik.
+const cekKriteria = (q, rs) => {
+	const bad = rs.filter((r) => { const it = q.items.find((x) => x.n === +r.n)?.it; return it && r.criteria?.length !== it.rubric?.length }).map((r) => r.n)
+	if (bad.length) die(`REJECT: soal ${bad.join(", ")}: criteria harus berisi satu entri untuk tiap kriteria rubrik, dengan urutan yang sama.`)
+}
 // Notasi matematika yang lolos sebagai ASCII di luar $...$ (heuristik yang sama dengan hook latex-check).
 const asciiMath = (s) => {
 	const t = String(s ?? "").replace(/\$\$[\s\S]*?\$\$/g, "").replace(/\$[^$]*\$/g, "").replace(/`[^`]*`/g, "")
@@ -215,26 +221,32 @@ const gradeLatexGate = (rs) => {
 	const bad = rs.filter((r) => off(r.feedback) || (r.criteria ?? []).some((c) => off(c.criterion))).map((r) => r.n)
 	if (bad.length) die(`REJECT: umpan balik soal ${bad.join(", ")} memuat notasi matematika ASCII di luar $...$. Spawn ulang alvar-grader dengan pesan ini; kutipan jawaban pelajar ditulis dalam backtick.`)
 }
-const QUIZ_CC = latexify(QUIZ_SYSTEM) + `\nBatas alat: maksimal 4 opsi per soal (single: 3-4 opsi; multi: 4 opsi dengan 2-3 kunci). Label opsi unik dan berupa pernyataan lengkap, minimal 6 karakter: bukan satu kata, angka, atau huruf saja (tulis "Kiro, asisten pengembang berbasis agen", bukan "Kiro"; "Akurasi validasi 0,85", bukan "0,85"). Panjang opsi seimbang: opsi terpanjang paling banyak dua kali opsi terpendek ditambah 10 karakter.`
+// Aturan butir dibagi dengan pi (QUIZ_SYSTEM); cara memilih soalnya di sini mengikuti tujuan pembelajaran, bukan slot.
+const QUIZ_TUJUAN = QUIZ_SYSTEM
+	.replace(/^Tulis tepat satu soal untuk setiap slot.*$/m, "Tulis soal utama dan soal cadangan dari tujuan pembelajaran di bawah. Semuanya ditulis sekarang; tidak ada pembuatan soal lagi sesudahnya.")
+	.replace(/^- "concept" = .*$/m, `- Soal utama ("items"): tiap tujuan yang diminta diuji minimal satu soal bersudut selain "definisi"; tujuan yang berat (bukti, prosedur panjang) boleh dua soal dengan sudut berbeda. Jumlah soal mengikuti jumlah tujuan, jangan menambah soal pengisi. Tepat 1 esai, paling banyak 2 multi, boleh cloze. Urutan: single dan multi dulu, lalu cloze, lalu esai.
+- Jenis soal mengikuti kata kerja tujuannya. "Menjelaskan", "membuktikan", dan "membandingkan" diuji dengan soal yang diketik (esai atau cloze), bukan pilihan. Menghitung dan memilih boleh berupa pilihan.
+- "concept" = id tujuan yang diuji. Pada esai, "rubric_concepts" berisi satu id tujuan untuk tiap kriteria "rubric", urutannya sama; paling banyak 2 tujuan.
+- "angle" salah satu dari: definisi, membedakan, hitungan, contoh tandingan, penerapan kasus baru. Pakai minimal 3 sudut berbeda bila soalnya cukup.
+- Soal cadangan ("reserves"): tepat satu untuk tiap tujuan, pendek, bersudut selain "definisi", dengan konteks dan angka yang berbeda dari soal utamanya. Dipakai bila tujuan itu belum terbukti. Tujuan menghitung atau memilih: single. Tujuan menjelaskan: cloze, atau essay pendek dengan rubric 1-2 kriteria yang dijawab 1-3 kalimat. Jangan multi.
+- Soal yang satu tidak boleh membocorkan jawaban soal lain.`)
+	.replace(/^Keluaran: HANYA JSON[\s\S]*$/m, `Keluaran: HANYA JSON {"lesson_issue": "...", "items": [...], "reserves": [...]}. Bentuk butir: {type:"single" atau "multi", concept, angle, question, options:[{label, value, misconception?}], correct:[values], explanation} atau {type:"essay" atau "cloze", concept, angle, question, rubric:[...], rubric_concepts:[...] (hanya esai), model_answer}.`)
+const TUJUAN_BARU = `\n\n## Tujuan pembelajaran
+Node ini belum punya tujuan. Sebelum memikirkan soal, tulis "objectives" di JSON yang sama: [{"subs": ["<id subkonsep>"], "text": "..."}], 3-7 butir.
+- Baca seluruh materi dan daftar apa yang harus BISA dilakukan pelajar: tiap definisi yang dipakai, sifat atau teorema, prosedur, dan pembedaan yang mudah tertukar harus tercakup oleh salah satu tujuan. Jangan memilih hanya yang mudah dibuat soalnya.
+- Tiap subkonsep di checklist punya minimal satu tujuan. Satu tujuan = satu kemampuan yang bisa diperiksa, diawali kata kerja (menghitung, menjelaskan mengapa, membedakan, membuktikan), satu kalimat pendek, bukan "memahami".
+- Jangan menitipkan kemampuan lain di dalam satu tujuan ("..., termasuk ...", "membuktikan dan menerapkan ..."). Yang dititipkan mudah tidak teruji; tulis sebagai tujuan sendiri selama jumlahnya masih 7 atau kurang.
+- Id-nya mengikuti urutan: `
+const QUIZ_CC = latexify(QUIZ_TUJUAN) + `\nBatas alat: maksimal 4 opsi per soal (single: 3-4 opsi; multi: 4 opsi dengan 2-3 kunci). Label opsi unik dan berupa pernyataan lengkap, minimal 6 karakter: bukan satu kata, angka, atau huruf saja (tulis "Kiro, asisten pengembang berbasis agen", bukan "Kiro"; "Akurasi validasi 0,85", bukan "0,85"). Panjang opsi seimbang: opsi terpanjang paling banyak dua kali opsi terpendek ditambah 10 karakter.`
 
 // ---------- kuis ----------
 const qpath = (node) => path.join(A, "quiz", `${node}.json`)
 const qload = (node) => { try { return JSON.parse(read(qpath(node))) } catch { return die(`Kuis ${node} belum dimulai. Jalankan: quiz-next ${node}`) } }
 const qsave = (q) => { fs.mkdirSync(path.dirname(qpath(q.node)), { recursive: true }); fs.writeFileSync(qpath(q.node), JSON.stringify(q)) }
 const result = (i) => ({ it: i.it, n: i.n, round: i.round, ...i.ans })
-const conceptLabel = (text, node, c) => {
-	const m = nodeSection(text, node)?.match(new RegExp("^### " + c.replace(".", "\\.") + "\\s+(.+?)\\s*$", "m"))
-	return m ? `${c} ${m[1].replace(/\|/g, "/")}` : c
-}
-const checkIds = (text, node) => checklistIds(text, node)
-// Subkonsep di checklist yang belum punya baris Ledger dihitung terbuka (belum diuji), bukan dianggap locked.
-const OPEN_LOCKED = (text, node) => {
-	const l = ledgerStatus(text, node)
-	const unseen = checkIds(text, node).filter((c) => !l.has(c))
-	return { size: l.size + unseen.length, map: l, open: [...[...l.entries()].filter(([, st]) => st !== "locked").map(([c]) => c), ...unseen] }
-}
+const tujuanNode = (text, node) => objectivesOf(nodeSection(text, node) ?? "", node)
 
-function quizGate(node, remedial) {
+function quizGate(node) {
 	consistencyGate()
 	const file = needFile()
 	const t = read(file)
@@ -244,78 +256,35 @@ function quizGate(node, remedial) {
 	return { file, t, lesson }
 }
 
-const TRANSFER_ANGLES = ["membedakan", "hitungan", "contoh tandingan", "penerapan kasus baru"]
-function targetedSlots(k) {
-	const angles = shuffle(TRANSFER_ANGLES)
-	return [...Array(k).fill("single"), "essay"].map((type, i) => ({ type, angle: angles[i % angles.length] }))
-}
-
 function startQuiz(node) {
-	const { file, t } = quizGate(node, REMEDIAL)
-	const l = OPEN_LOCKED(t, node)
-	if (REMEDIAL) {
-		if (!l.open.length) die(`Semua subkonsep ${node} sudah locked; tidak ada remedial.`)
-		if (l.open.length * 2 > l.size) die(`Remedial ditolak: ${l.open.length} dari ${l.size} subkonsep belum locked (>50%). Pakai quiz-next ${node} tanpa --remedial.`)
-		const slots = l.open.slice(0, 2).map((c) => ({ type: "single", angle: "penerapan kasus baru", concept: c }))
-		return { node, kind: "remedial", file: path.basename(file), items: [], pending: { round: 3, slots, extra: `## Fokus: remedial untuk subkonsep yang belum locked. Field "concept" harus sama dengan slot.` } }
-	}
-	if (l.size && !l.open.length) die(`Semua subkonsep ${node} sudah locked di Ledger; tidak ada yang perlu diuji ulang.`)
-	const concepts = l.open.length ? l.open : checkIds(t, node)
-	// Ulang terarah (sebagian subkonsep sudah locked): satu butir transfer per subkonsep yang tersisa + satu esai, bukan kuis penuh.
-	// Terarah hanya bila SEBAGIAN subkonsep sudah locked. Node baru (belum ada baris Ledger) semua subkonsepnya "terbuka", tetapi itu kuis penuh (composeSlots).
-	const partial = l.open.length > 0 && l.open.length < l.size
-	const slots = partial ? targetedSlots(l.open.length) : composeSlots(Math.random, concepts.length)
-	const focus = partial ? `## Fokus: hanya subkonsep yang belum locked (${l.open.join("; ")}). Field "concept" harus salah satu dari daftar itu.
-` : ""
-	const cover = concepts.length ? `## Cakupan wajib
-Subkonsep: ${concepts.join(", ")}. Setiap subkonsep diuji minimal satu butir, dan minimal satu butirnya bersudut selain "definisi" (syarat locked). Field "angle" tiap butir harus sama dengan slotnya. Penugasan slot ke subkonsep terserah kamu, tapi pastikan tiap subkonsep dapat satu slot non-definisi. Set yang melanggar ditolak.` : ""
-	return { node, kind: "quiz", file: path.basename(file), composition: slots.map((s) => s.type), items: [], pending: { round: 1, slots, concepts, extra: focus + cover } }
+	const { file, t } = quizGate(node)
+	const objs = tujuanNode(t, node), l = ledgerStatus(t, node), open = objs.filter((o) => l.get(o.id) !== "locked").map((o) => o.id)
+	if (objs.length && !open.length) die(`Semua tujuan ${node} sudah terbukti di Ledger; tidak ada yang perlu diuji ulang.`)
+	return { node, file: path.basename(file), items: [], reserves: [], pending: { open } }
 }
 
 function finalize(q) {
 	const { node } = q
 	const file = path.join(A, "sessions", q.file)
-	const results = q.items.map(result)
+	const results = q.items.map(result), nilai = quizScore(results), st = objectiveStatus(results)
 	let t = read(file)
-	const mapRel = () => { const tp = topicOf(t); return tp && path.join(A, "maps", tp + ".md") }
-	const stamp = (m) => m.replace(/^updated:.*$/m, `updated: ${today()}`)
-	const NODE_HDR = ["node", "status", "bukti", "sesi"]
 	const LEDGER_HDR = ["subkonsep", "diajarkan di (anchor)", "item kuis", "tipe bukti (recognition/transfer)", "status"]
-	let line
-	if (q.kind === "remedial") {
-		const prev = ledgerStatus(t, node)
-		t = insertAfterNode(t, node, `### Remedial ${node}\n\n${results.map((r) => itemBlock(node, r.it, r.n, r.round, r, "R")).join("\n\n")}`)
-		for (const c of new Set(results.map((r) => r.it.concept))) {
-			const mine = results.filter((r) => r.it.concept === c)
-			const kind = mine.some((r) => r.ok && r.it.angle !== "definisi") ? "transfer" : "recognition"
-			const st = remedialStatus(prev.get(c) ?? "edge", mine.map((r) => ({ concept: c, angle: r.it.angle, ok: r.ok, round: 3 })))
-			t = upsertRow(t, "Ledger", LEDGER_HDR, [conceptLabel(t, node, c), `Node ${node}`, mine.map((r) => `R${r.n}${r.ok ? "" : "x"}`).join(" "), kind, st], [0, 1])
-		}
-		fs.writeFileSync(file, t)
-		const mf = mapRel()
-		if (mf && fs.existsSync(mf)) fs.writeFileSync(mf, stamp(upsertRow(read(mf), "Node status (otomatis dari write_quiz)", NODE_HDR, [node, nodeStatusFromFile(t, node), `remedial ${results.filter((r) => r.ok).length}/${results.length} benar`, `[[${path.basename(file, ".md")}]]`], [0])))
-		line = `Remedial ${node} selesai dan dicatat.\n${results.map((r) => `R${r.n} (${r.it.concept}): ${r.dontKnow ? "tidak tahu" : r.ok ? "benar" : "salah"}`).join("\n")}\nMasih edge: jelaskan bagian lemah, tawarkan remedial lagi.`
-	} else {
-		t = insertAfterNode(t, node, `### Kuis formatif ${node} (komposisi: ${q.composition.join(", ")})\n\n${results.map((r) => itemBlock(node, r.it, r.n, r.round, r)).join("\n\n")}`)
-		const flat = results.map((r) => ({ concept: r.it.concept, type: r.it.type, angle: r.it.angle, ok: r.ok, round: r.round }))
-		const cs = conceptStatus(flat)
-		for (const [c, st] of Object.entries(cs)) {
-			const kind = results.some((r) => r.it.concept === c && r.ok && r.it.angle !== "definisi") ? "transfer" : "recognition"
-			t = upsertRow(t, "Ledger", LEDGER_HDR, [conceptLabel(t, node, c), `Node ${node}`, results.filter((r) => r.it.concept === c).map((r) => `Q${r.n}${r.ok ? "" : "x"}`).join(" "), kind, st], [0, 1])
-		}
-		if (q.issue) t = flag(t, node, "write_quiz", q.issue)[0]
-		fs.writeFileSync(file, t)
-		const untested = checkIds(t, node).filter((c) => !ledgerStatus(t, node).has(c))
-		const ns = untested.length ? "edge" : nodeStatus(flat)
-		const mf = mapRel()
-		if (mf && fs.existsSync(mf)) fs.writeFileSync(mf, stamp(upsertRow(read(mf), "Node status (otomatis dari write_quiz)", NODE_HDR, [node, ns, `${results.filter((r) => r.ok).length}/${results.length} benar`, `[[${path.basename(file, ".md")}]]`], [0])))
-		const gaps = Object.entries(cs).filter(([c, st]) => st === "edge" && results.filter((r) => r.it.concept === c).every((r) => r.ok) && !results.some((r) => r.it.concept === c && r.ok && r.it.angle !== "definisi")).map(([c]) => c)
-		const gapNote = gaps.length ? `\nASSESSMENT_GAP: ${gaps.join(", ")} edge walau semua jawaban benar karena butir soalnya hanya bersudut "definisi". Ini celah soal, bukan celah pelajar. Jangan bebankan ke pelajar; jalankan A quiz-next ${node} --ulang hanya untuk subkonsep itu dan catat di ## Provenance (K-AMBIG).` : ""
-		line = `Kuis ${node} selesai; dicatat ke sesi, Ledger, map.\n${results.map((r) => `Q${r.n} (${r.it.type}, ${r.it.concept}): ${r.dontKnow ? "tidak tahu" : r.ok ? "benar" : "salah"}${r.round === 2 ? " [pengganti]" : ""}`).join("\n")}\nStatus node: ${ns}. Subkonsep: ${JSON.stringify(cs)}.${q.issue ? `\nLESSON_ISSUE (dicatat K-FLAG): ${q.issue}. Sampaikan dan koreksi materi.` : ""}${gapNote}${ns === "known" || ns === "locked" ? "" : `\nEdge: jelaskan bagian lemah, tawarkan A quiz-next ${node} --ulang atau --remedial.`}`
-	}
+	t = insertAfterNode(t, node, `### Kuis formatif ${node} (komposisi: ${q.items.filter((i) => i.round === 1).map((i) => i.it.type).join(", ")})\n\n${results.map((r) => itemBlock(node, r.it, r.n, r.round, r)).join("\n\n")}`)
+	const menguji = (r, c) => (r.it.rubric_concepts ?? [r.it.concept]).includes(c)
+	for (const [c, s] of Object.entries(st)) t = upsertRow(t, "Ledger", LEDGER_HDR, [c, `Node ${node}`, results.filter((r) => menguji(r, c)).map((r) => `Q${r.n}${r.ok ? "" : "x"}`).join(" "), s === "locked" ? "transfer" : "recognition", s], [0, 1])
+	const l = ledgerStatus(t, node), objs = tujuanNode(t, node), terbukti = objs.filter((o) => l.get(o.id) === "locked")
+	// Baris subkonsep dari kuis lama ikut locked begitu semua tujuannya terbukti; kalau tidak, ia menahan node dan capstone selamanya.
+	for (const c of checklistIds(t, node)) if (l.has(c) && l.get(c) !== "locked" && objs.filter((o) => o.subs.includes(c)).every((o) => terbukti.includes(o)))
+		t = t.split("\n").map((b) => { const x = b.split("|"); return x.length > 6 && x[2].trim() === `Node ${node}` && (x[1].trim() === c || x[1].trim().startsWith(c + " ")) ? [...x.slice(0, 5), " locked ", ...x.slice(6)].join("|") : b }).join("\n")
+	if (q.issue) t = flag(t, node, "write_quiz", q.issue)[0]
+	fs.writeFileSync(file, t)
+	const ns = terbukti.length === objs.length ? "known" : "edge"
+	const tp = topicOf(t), mf = tp && path.join(A, "maps", tp + ".md")
+	if (mf && fs.existsSync(mf)) fs.writeFileSync(mf, upsertRow(read(mf), "Node status (otomatis dari write_quiz)", ["node", "status", "bukti", "sesi"], [node, ns, `${terbukti.length}/${objs.length} tujuan, nilai ${nilai.awal === nilai.akhir ? nilai.akhir : `${nilai.awal} -> ${nilai.akhir}`}`, `[[${path.basename(file, ".md")}]]`], [0]).replace(/^updated:.*$/m, `updated: ${today()}`))
 	q.done = true
 	qsave(q)
-	return line
+	const belum = objs.filter((o) => !terbukti.includes(o))
+	return `Kuis ${node} selesai; dicatat ke sesi, Ledger, map.\n${results.map((r) => `Q${r.n} (${r.it.type}, ${r.it.concept}): ${r.dontKnow ? "tidak tahu" : r.ok ? "benar" : "salah"}${r.round === 2 ? " [cadangan]" : ""}`).join("\n")}\nNilai: awal ${nilai.awal}, akhir ${nilai.akhir}. Sampaikan keduanya; akhir sudah memuat soal cadangan.\nStatus node: ${ns}. Tujuan terbukti: ${terbukti.length} dari ${objs.length}.${belum.map((o) => `\nBelum terbukti: ${o.id} ${view(o.text)}`).join("")}${q.issue ? `\nLESSON_ISSUE (dicatat K-FLAG): ${q.issue}. Sampaikan dan koreksi materi.` : ""}${ns === "known" ? "" : `\nEdge: jelaskan tujuan yang belum terbukti, tawarkan A quiz-next ${node} --ulang (hanya menguji yang belum).`}`
 }
 
 // Langkah kuis berikutnya. Dipakai quiz-next, dan ditempel di keluaran perintah simpan supaya tutor tidak perlu memanggil quiz-next lagi.
@@ -331,7 +300,7 @@ function quizNext(node) {
 		// Gate: kuis yang sudah selesai tidak dimulai ulang diam-diam (mis. quiz-next dipanggil lagi setelah DONE).
 		// Berkas kuis dihapus saat DONE (hasil sudah di sesi, Ledger, map), jadi "sudah selesai" dibaca dari catatan kuis di file sesi.
 		const doneInSession = new RegExp("^### Kuis formatif " + node.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\(", "m").test(read(needFile()))
-		if ((q?.done || doneInSession) && !REMEDIAL && !args.includes("--ulang")) return `SELESAI: kuis ${node} sudah tuntas dan dicatat. Jangan memulai kuis baru kecuali pelajar memintanya: A quiz-next ${node} --ulang (atau --remedial untuk subkonsep yang belum locked).`
+		if ((q?.done || doneInSession) && !ULANG) return `SELESAI: kuis ${node} sudah tuntas dan dicatat. Jangan memulai kuis baru kecuali pelajar memintanya: A quiz-next ${node} --ulang (hanya menguji tujuan yang belum terbukti).`
 		q = startQuiz(node); qsave(q)
 	}
 	if (q.pending) return `WRITE: spawn alvar-quiz-writer (prompt: "node ${node}"). Setelah selesai jalankan lagi quiz-next ${node}.`
@@ -349,12 +318,14 @@ function quizNext(node) {
 		if (missing.length) return `TYPED: ajukan soal berikut di chat dalam SATU pesan, bernomor persis seperti di bawah, lalu tunggu jawaban pelajar. Simpan semua jawaban verbatim dalam SATU panggilan: A essay-ans ${node} dengan stdin JSON {"<n>": "jawaban nomor itu", ...}.\n${missing.map((i) => `${i.n}) ${view(i.it.question)}`).join("\n")}`
 		return `GRADE: spawn alvar-grader SATU kali (prompt: "node ${node}, semua soal diketik"). Soal: ${typed.map((i) => i.n).join(", ")}.`
 	}
-	const wrong = cur.filter((i) => !i.ans.ok)
-	if (round === 1 && wrong.length) {
-		const angles = ["penerapan kasus baru", "contoh tandingan", "membedakan"]
-		q.pending = { round: 2, slots: wrong.map((w, i) => ({ type: w.it.type, angle: angles[i % angles.length], concept: w.it.concept })), extra: `\nIni soal PENGGANTI untuk konsep yang terjawab salah. Field "concept" tiap soal harus sama dengan slot. Sudut berbeda dari soal sebelumnya.` }
-		qsave(q)
-		return `WRITE: spawn alvar-quiz-writer (prompt: "node ${node}") untuk soal pengganti.`
+	// Tujuan yang belum terbukti (termasuk bagian esai yang baru setengah) langsung diuji dengan soal cadangannya.
+	if (round === 1) {
+		const st = objectiveStatus(q.items.map(result)), butuh = q.reserves.filter((it) => st[it.concept] !== "locked")
+		if (butuh.length) {
+			for (const it of [...butuh].sort((a, b) => isTyped(a) - isTyped(b))) q.items.push({ n: q.items.length + 1, round: 2, it, ans: null })
+			qsave(q)
+			return quizNext(node)
+		}
 	}
 	const line = finalize(q)
 	// Hasil sudah tercatat di sesi, Ledger, dan map: artefak kuis (kunci jawaban) tidak perlu disimpan lagi.
@@ -416,6 +387,8 @@ const CMDS = {
 		if (missing.length) die(`Materi ${node} belum lengkap: subkonsep ${missing.join(", ")} ada di checklist tapi belum ada heading "### <id> <judul>". Tulis ulang seluruh materi.`)
 		const structure = lessonStructureIssues(cur, node, body)
 		if (structure.length) die(`Materi ${node} ditolak (struktur): ${structure.join("; ")}. Perbaiki lalu tulis ulang seluruh materi.`)
+		const tujuan = objectiveIssues(cur, node, objectivesOf(body, node))
+		if (tujuan.length) die(`Materi ${node} ditolak (tujuan pembelajaran): ${tujuan.join("; ")}. Tulis di awal node:\n> [!todo] Setelah ini kamu bisa\n> - **${node}-T1** (<id subkonsep>): <kemampuan yang bisa diperiksa>`)
 		fs.writeFileSync(f, insertAfterNode(ensureNodeHeading(cur, node, body.match(new RegExp("^## Node " + node + "\\s*[—-]\\s*(.+?)\\s*$", "m"))?.[1] ?? ""), node, stripNodeHeading(body, node)))
 		if (state.figureOk) { delete state.figureOk; saveState() }   // izin gambar sekali pakai habis bersama materi ini
 		say(`ok ${node} (${body.length} karakter). ` + (READER === "chat"
@@ -498,10 +471,11 @@ const CMDS = {
 	"quiz-ctx"() {
 		const node = pos[0], q = qload(node), p = q.pending
 		if (!p) die("Tidak ada soal yang perlu ditulis.")
-		const { t, lesson } = quizGate(node, q.kind === "remedial")
-		const used = [...soalLama(lesson), ...q.items.map((i) => i.it.question)]
-		const tuju = p.slots.every((s) => s.concept) ? p.slots.map((s) => s.concept) : p.concepts
-		sayPaged(`${QUIZ_CC}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${fokus(tanpaKuis(lesson), tuju)}\n\n## Slot\n${JSON.stringify(p.slots)}\n${p.extra}${used.length ? `\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
+		const { t, lesson } = quizGate(node), objs = tujuanNode(t, node), diuji = objs.filter((o) => p.open.includes(o.id))
+		// Kuis ulang: hanya subkonsep milik tujuan yang belum terbukti yang dicetak utuh.
+		const materi = fokus(tanpaKuis(lesson), diuji.length < objs.length ? [...new Set(diuji.flatMap((o) => o.subs))] : null), used = soalLama(lesson)
+		const tujuan = objs.length ? `\n\n## Tujuan yang harus diuji\n${diuji.map((o) => `- ${o.id} (${o.subs.join(", ")}): ${o.text}`).join("\n")}` : `${TUJUAN_BARU}${node}-T1, ${node}-T2, dan seterusnya. Pakai id itu di "concept" dan "rubric_concepts", dan uji semuanya.`
+		sayPaged(`${QUIZ_CC}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${materi}${tujuan}${used.length ? `\n\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
 	},
 	"quiz-save"() {
 		needPaged(`quiz:${pos[0]}`, `quiz-ctx ${pos[0]}`)
@@ -509,9 +483,14 @@ const CMDS = {
 		if (!p) die("Tidak ada soal yang menunggu.")
 		let out
 		out = readJson()
-		if (!Array.isArray(out?.items)) die('REJECT: JSON harus berbentuk {"lesson_issue": "...", "items": [ ... ]} dengan satu butir per slot. Jangan membaca kode plugin; perbaiki dari pesan ini.')
-		const errs = validateItems(out.items, p.slots, p.round === 1 && q.kind === "quiz" ? p.concepts ?? [] : [])
-		for (const [i, it] of (out.items ?? []).entries()) {
+		if (!Array.isArray(out?.items) || !Array.isArray(out.reserves)) die('REJECT: JSON harus berbentuk {"lesson_issue": "...", "items": [ ... ], "reserves": [ ... ]}. Jangan membaca kode plugin; perbaiki dari pesan ini.')
+		const node = pos[0], sf = path.join(A, "sessions", q.file), t = read(sf), semua = [...out.items, ...out.reserves]
+		const baru = p.open.length ? null : (Array.isArray(out.objectives) ? out.objectives : []).map((o, i) => ({ id: `${node}-T${i + 1}`, subs: o?.subs, text: typeof o?.text === "string" ? o.text.trim() : "" }))
+		const open = baru?.map((o) => o.id) ?? p.open
+		const errs = [...(baru ? [...objectiveIssues(t, node, baru), ...baru.filter((o) => asciiMath(o.text) || UNICODE_MATH.test(o.text)).map((o) => `${o.id}: notasi matematika harus LaTeX dalam $...$`)] : []), ...objectiveQuizErrors(out.items, out.reserves, open),
+			// Butir ke-n melewati jumlah soal utama = cadangan.
+			...validateItems(semua, semua.map((it, i) => ({ type: ["single", "multi", "cloze", "essay"].includes(it?.type) ? it.type : "single", short: i >= out.items.length })))]
+		for (const [i, it] of semua.entries()) {
 			if (it?.options?.length > 4) errs.push(`soal ${i + 1}: maksimal 4 opsi`)
 			// Log di file sesi harus LaTeX: tangkap notasi ASCII di sini supaya penulis soal yang memperbaikinya, bukan tutor lewat Edit.
 			const fields = [it?.question, it?.explanation, it?.model_answer, ...(it?.rubric ?? []), ...(it?.options ?? []).map((o) => o?.label)]
@@ -524,11 +503,17 @@ const CMDS = {
 		// Core (dibagi dengan pi) menolak semua non-ASCII; itu memblokir bahasa beraksara non-Latin. Yang dijaga hanya simbol matematika Unicode di atas.
 		errs.splice(0, errs.length, ...errs.filter((e) => !/karakter non-ASCII/.test(e)))
 		if (errs.length) die("REJECT:\n- " + errs.join("\n- ") + "\nPerbaiki semuanya lalu kirim ulang.")
-		for (const it of out.items) {
-			if (!isTyped(it)) it.options = shuffle(it.options)
-			q.items.push({ n: q.items.length + 1, round: p.round, it, ans: null })
+		if (baru) {
+			// Hanya menambah daftar tujuan di bawah judul node; materi yang sudah lolos audit tidak berubah, jadi tidak diaudit ulang.
+			const lolos = audited(sf, node) === lessonOnly(nodeSection(t, node))
+			const isi = t.replace(new RegExp(`^## Node ${node}(?![A-Za-z0-9])[^\\n]*\\n`, "m"), (h) => `${h}\n${objectiveBlock(baru)}\n`)
+			fs.writeFileSync(sf, isi)
+			if (lolos) { state.audit[akey(sf, node)] = lessonOnly(nodeSection(isi, node)); saveState() }
 		}
-		q.issue = q.issue || out.lesson_issue || ""
+		for (const it of semua) if (!isTyped(it)) it.options = shuffle(it.options)
+		q.items = out.items.map((it, i) => ({ n: i + 1, round: 1, it, ans: null }))
+		q.reserves = out.reserves
+		q.issue = out.lesson_issue || ""
 		q.pending = null
 		qsave(q)
 		say("ok")
@@ -559,7 +544,7 @@ const CMDS = {
 		sayPaged(args.includes("--chat") ? view(lessonOnly(sec)) : lessonOnly(sec))   // --chat: versi untuk ditampilkan ke pelajar
 	},
 	"quiz-ans"() {
-		const node = pos[0], q = qload(node), given = JSON.parse(stdin()), out = []
+		const node = pos[0], q = qload(node), given = JSON.parse(stdin()), out = [], hasil = []
 		for (const [n, sel] of Object.entries(given)) {
 			const i = q.items.find((x) => x.n === +n && !isTyped(x.it) && !x.ans)
 			if (!i) { out.push(`Q${n}: diabaikan (tidak ada / sudah dijawab)`); continue }
@@ -575,11 +560,14 @@ const CMDS = {
 			const ok = !dontKnow && (part ? part.pass : values.length === it.correct.length && values.every((v) => it.correct.includes(v)))
 			i.ans = { ok, score: part?.score, dontKnow, note: dontKnow && /tidak tahu|don'?t know/i.test(free) ? "" : free, labels: hit.map((o) => o.label), values }
 			const key = it.options.map((o, k) => (it.correct.includes(o.value) ? L(k) : null)).filter(Boolean).join(", ")
-			out.push(`Q${n}: ${ok ? "BENAR" : dontKnow ? "TIDAK TAHU" : "SALAH"}${part ? ` (skor ${Math.round(part.score * 100)}%)` : ""}. Kunci (${key}). ${view(it.explanation)}`)
+			hasil.push(`Q${n}: ${ok ? "BENAR" : dontKnow ? "TIDAK TAHU" : "SALAH"}${part ? ` (skor ${Math.round(part.score * 100)}%)` : ""}. Kunci (${key}). ${view(it.explanation)}`)
 		}
+		// Pembahasan pilihan bisa membocorkan jawaban esai, jadi ditahan sampai soal ketik dijawab.
+		const tahan = q.items.some((i) => isTyped(i.it) && !i.ans && !i.answerText)
+		if (tahan) q.tahan = [...(q.tahan ?? []), ...hasil]; else out.push(...hasil)
 		state.quizOpen = false; saveState()
 		qsave(q)
-		say(out.join("\n") + `\nSampaikan hasil + penjelasan singkat, lalu kerjakan langkah berikutnya.` + then(node))
+		say(out.join("\n") + (tahan ? "\nJawaban tersimpan. JANGAN menyebut benar atau salah dulu; hasilnya keluar setelah soal ketik dijawab." : "\nSampaikan hasil + penjelasan singkat, lalu kerjakan langkah berikutnya.") + then(node))
 	},
 	"essay-ans"() {
 		const q = qload(pos[0]), raw = stdin().trim()
@@ -597,7 +585,7 @@ const CMDS = {
 		const q = qload(pos[0]), todo = q.items.filter((x) => isTyped(x.it) && x.answerText && !x.ans)
 		if (!todo.length) die("Tidak ada jawaban diketik yang menunggu dinilai (essay-ans dulu).")
 		const body = todo.map((x) => `### Soal ${x.n} (${x.it.type === "cloze" ? "isian" : "esai"})\n${x.it.question}\nRubrik: ${JSON.stringify(x.it.rubric)}\nContoh jawaban: ${x.it.model_answer}\nJawaban pelajar: ${x.answerText}`).join("\n\n")
-		sayPaged(`${GRADE_CC}\n\nBeberapa soal sekaligus. Untuk isian, nilai jawaban singkatnya terhadap rubrik (variasi penulisan yang sah dihitung benar). Keluaran HANYA JSON {"results": [ {"n": <nomor soal>, "pass": true|false, "criteria": [...], "feedback": "..."} ]} dengan satu entri per soal di bawah, nomor persis sama.\n\n## Materi\n${fokus(tanpaKuis(nodeSection(read(path.join(A, "sessions", q.file)), q.node)), todo[0].round > 1 ? todo.map((x) => x.it.concept) : null)}\n\n## Soal yang dinilai\n${body}`, `typed:${pos[0]}`)
+		sayPaged(`${GRADE_CC}\n\nBeberapa soal sekaligus. Untuk isian, nilai jawaban singkatnya terhadap rubrik (variasi penulisan yang sah dihitung benar). Keluaran HANYA JSON {"results": [ {"n": <nomor soal>, "criteria": [...], "feedback": "..."} ]} dengan satu entri per soal di bawah, nomor persis sama.\n\n## Materi\n${fokus(tanpaKuis(nodeSection(read(path.join(A, "sessions", q.file)), q.node)), todo[0].round > 1 ? [...new Set(tujuanNode(read(path.join(A, "sessions", q.file)), q.node).filter((o) => todo.some((x) => x.it.concept === o.id)).flatMap((o) => o.subs))] : null)}\n\n## Soal yang dinilai\n${body}`, `typed:${pos[0]}`)
 	},
 	"typed-save"() {
 		needPaged(`typed:${pos[0]}`, `typed-ctx ${pos[0]}`)
@@ -607,13 +595,15 @@ const CMDS = {
 		const missing = todo.filter((x) => !rs.some((r) => +r.n === x.n)).map((x) => x.n)
 		if (missing.length) die(`REJECT: soal ${missing.join(", ")} belum dinilai. Kirim ulang results[] lengkap.`)
 		gradeLatexGate(rs)
-		const out = []
+		cekKriteria(q, rs)
+		const out = q.tahan ?? []
+		delete q.tahan
 		for (const r of rs) {
 			const i = todo.find((x) => x.n === +r.n)
 			if (!i) { out.push(`Soal ${r.n}: diabaikan (tidak menunggu penilaian)`); continue }
 			const sc = scoreEssay(r.criteria)
 			i.ans = { ok: sc.pass, score: sc.score, answer: i.answerText, criteria: r.criteria, feedback: r.feedback }
-			out.push(`${i.it.type === "cloze" ? "Isian" : "Esai"} ${i.n}: ${sc.pass ? "LULUS" : "BELUM LULUS"} (skor ${Math.round(sc.score * 100)}%)\n${(r.criteria ?? []).map((c) => `${c.met ? "[v]" : "[ ]"} ${c.core ? "[inti] " : ""}${c.criterion}`).join("\n")}\n${r.feedback ?? ""}`)
+			out.push(`${i.it.type === "cloze" ? "Isian" : "Esai"} ${i.n}: ${sc.pass ? "LULUS" : "BELUM LULUS"} (skor ${Math.round(sc.score * 100)}%)\n${(r.criteria ?? []).map((c) => `${critMark(c)} ${c.core ? "[inti] " : ""}${c.criterion}`).join("\n")}\n${r.feedback ?? ""}`)
 		}
 		qsave(q)
 		let txt = out.join("\n\n")
@@ -631,9 +621,10 @@ const CMDS = {
 		if (!i?.answerText) die("Jawaban esai belum disimpan (essay-ans).")
 		const g = readJson(), sc = scoreEssay(g.criteria)
 		gradeLatexGate([{ n: pos[1], ...g }])
+		cekKriteria(q, [{ n: pos[1], ...g }])
 		i.ans = { ok: sc.pass, score: sc.score, answer: i.answerText, criteria: g.criteria, feedback: g.feedback }
 		qsave(q)
-		let txt = `Esai ${i.n}: ${sc.pass ? "LULUS" : "BELUM LULUS"} (skor ${Math.round(sc.score * 100)}%)\n${(g.criteria ?? []).map((c) => `${c.met ? "[v]" : "[ ]"} ${c.core ? "[inti] " : ""}${c.criterion}`).join("\n")}\n${g.feedback ?? ""}`
+		let txt = `Esai ${i.n}: ${sc.pass ? "LULUS" : "BELUM LULUS"} (skor ${Math.round(sc.score * 100)}%)\n${(g.criteria ?? []).map((c) => `${critMark(c)} ${c.core ? "[inti] " : ""}${c.criterion}`).join("\n")}\n${g.feedback ?? ""}`
 		txt = view(txt)
 		say((ASCII_CHAT && !isAscii(txt) ? txt.replace(/[^\x09\x0a\x0d\x20-\x7e]/g, "?") : txt) + then(pos[0]))
 	},
