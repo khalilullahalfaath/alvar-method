@@ -31,6 +31,7 @@ KEBENARAN:
 MENULIS:
 - Tulis berkas dengan tool Write atau Edit saja. DILARANG heredoc, printf, sed, atau skrip untuk menyisipkan teks ber-LaTeX (backslash rusak). Setelah menulis, pindai berkas untuk `mathbf`, `mathrm`, `mathbb` tanpa `\`, `${`, dan `,,`; pastikan jumlah `$` genap.
 - Sebelum selesai, baca ulang hanya prosa di luar blok inti dan pecah kalimat yang berat menurut "Dua suara" di format. Blok inti jangan disentuh dalam langkah ini.
+- Terakhir, jalankan `node "${CLAUDE_PLUGIN_ROOT}/scripts/alvar.mjs" cek-format <node> --topic=<slug> --berkas=<draf>` untuk tiap draf dan perbaiki sampai lolos. `A lesson` menolak draf yang belum lolos.
 - Jangan menyalin materi ke chat.
 
 LAPORAN AKHIR (singkat, tanpa mengulang isi): path draf, path SVG, id subkonsep yang ditulis, pertentangan checklist-matematika, klaim yang tidak dibuktikan, dan hal yang kamu ragukan.

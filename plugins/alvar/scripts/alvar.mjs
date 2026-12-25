@@ -5,6 +5,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
+import { spawnSync } from "node:child_process"
 import { pathToFileURL, fileURLToPath } from "node:url"
 import { RULES } from "./rules.mjs"
 
@@ -13,7 +14,7 @@ const C = await import(pathToFileURL(CORE).href)
 const {
 	scoreEssay, critMark, quizScore, objectiveStatus, objectivesOf, objectiveBlock, objectiveIssues, objectiveQuizErrors, scoreMulti, extractJson, insertAfterNode, isAscii, lessonOnly, nodeSection,
 	upsertRow, validateItems, transferEntry, transferFor, ledgerStatus, resolvedFor, consistencyIssues,
-	topicOf, checklistOf, flag, QUIZ_SYSTEM, GRADE_SYSTEM, CLARIFY_SYSTEM, AUDIT_SYSTEM, itemBlock, capstoneGate, shuffle,
+	ANGLES, topicOf, checklistOf, flag, QUIZ_SYSTEM, GRADE_SYSTEM, CLARIFY_SYSTEM, AUDIT_SYSTEM, itemBlock, capstoneGate, shuffle,
 	ensureNodeHeading, nextLessonStep, equivalentNote, stripNodeHeading, missingSubconcepts, checklistIds, lessonStructureIssues, stripLearnerNotes,
 } = C
 
@@ -111,6 +112,30 @@ function fokus(materi, konsep) {
 	return ringkas ? `${isi.trimEnd()}\n\n[${ringkas} subkonsep lain sengaja hanya dicetak judul dan intinya; itu bukan kekurangan materi.]` : isi
 }
 
+// Pemeriksa format milik aplikasi Ruang Belajar: perendernya sama dengan yang dilihat pelajar, jadi "lolos" berarti tampil benar.
+// Aplikasi tidak ada atau gagal jalan: pemeriksaan dilewati dengan pesan, pekerjaan lain tidak terhalang.
+const PEMERIKSA = process.env.ALVAR_PEMERIKSA || "D:/6-projects/2026-12c-making-learning-addictive/scripts/alvar/cek-format.mjs"
+function cekFormat(masukan) {
+	if (!fs.existsSync(PEMERIKSA)) return { lewat: `pemeriksa tampilan tidak ada di ${PEMERIKSA}`, masalah: [] }
+	const r = spawnSync(process.execPath, [PEMERIKSA], { input: JSON.stringify(masukan), encoding: "utf8", timeout: 60000, maxBuffer: 1e8, env: { ...process.env, RB_VAULT: CWD } })
+	try { return { masalah: JSON.parse(r.stdout) } } catch { return { lewat: `pemeriksa tampilan gagal: ${(r.stderr || r.error?.message || "").trim().split("\n").at(-1)}`, masalah: [] } }
+}
+const petaDari = (t) => { try { return read(path.join(A, "maps", (TOPIC ?? topicOf(t)) + ".md")) } catch { return "" } }
+const cekRencana = (t) => cekFormat({ teks: t, peta: petaDari(t) })
+const cekMateri = (teks, node) => {
+	const r = cekFormat({ teks, node }), prosa = lessonOnly(nodeSection(teks, node)).replace(/^\s*(?:>\s?)*(`{3,}|~{3,})[\s\S]*?^\s*(?:>\s?)*\1/gm, "").replace(/`[^`\n]*`/g, "")
+	const unik = [...new Set(prosa.match(new RegExp(UNICODE_MATH, "g")) ?? [])]
+	if (unik.length) r.masalah.push({ jenis: "simbol", baris: 0, bisa: true, ringan: true, pesan: `Simbol matematika Unicode harus ditulis LaTeX: ${unik.join(" ")}` })
+	return r
+}
+const cetakFormat = ({ masalah, lewat }) => [...masalah.map((x) => `- [${x.jenis}]${x.baris ? ` baris ${x.baris}:` : ""} ${x.pesan}`), ...(lewat ? [`(${lewat})`] : [])].join("\n")
+const drafNode = (body, node) => `## Node ${node} — draf\n\n${stripNodeHeading(body, node)}`
+// Aturan susunan yang juga dipakai A lesson untuk menolak materi.
+const susunanMateri = (sesi, node, body) => {
+	const kurang = missingSubconcepts(sesi, node, body)
+	return [...(kurang.length ? [`subkonsep ${kurang.join(", ")} ada di checklist tapi belum ada heading "### <id> <judul>"`] : []), ...lessonStructureIssues(sesi, node, body), ...objectiveIssues(sesi, node, objectivesOf(body, node))].map((pesan) => ({ jenis: "susunan", baris: 0, pesan }))
+}
+
 function consistencyGate() {
 	const file = sessionFile()
 	const tp = TOPIC ?? (file ? topicOf(read(file)) : "")
@@ -160,8 +185,8 @@ function dagGate(file, node) {
 const toCC = (s) => s.replace(/write_lesson/g, "A lesson").replace(/audit_lesson\("([^"]+)"\)/g, "alvar-auditor (node $1)").replace(/write_quiz/g, "A quiz-next")
 
 const REVIEW_SYSTEM = `Kamu reviewer rencana belajar yang independen dan skeptis. Kamu TIDAK menulis ulang rencana dan TIDAK mengajar. Nilai rencana (DAG mermaid + checklist subkonsep) terhadap tujuan dan profil pelajar.
-Periksa: (1) akar DAG benar: prasyarat nyata tidak hilang, tidak ada node yang bergantung pada sesuatu yang belum diajarkan; (2) arah panah masuk akal, tidak ada siklus; (3) cakupan: apa yang standar untuk tujuan ini tapi tidak ada di rencana, dan node yang tidak perlu; (4) granularitas: satu node = satu langkah penalaran; (5) kecocokan dengan profil pelajar; (6) klaim faktual yang meragukan.
-Format: baris pertama "VERDICT: APPROVE" atau "VERDICT: REVISE", lalu temuan berkode (P-GAP, P-ORDER, P-SCOPE, P-GRAIN, P-FIT, P-FACT), satu-dua kalimat dengan saran konkret. Ringkas, Bahasa Indonesia, ASCII saja. Jangan memuji.`
+Periksa: (1) akar DAG benar: prasyarat nyata tidak hilang, tidak ada node yang bergantung pada sesuatu yang belum diajarkan; (2) arah panah masuk akal, tidak ada siklus; (3) cakupan: apa yang standar untuk tujuan ini tapi tidak ada di rencana, dan node yang tidak perlu; (4) granularitas: satu node = satu langkah penalaran; (5) kecocokan dengan profil pelajar; (6) klaim faktual yang meragukan. Format sudah diperiksa mesin: salin tiap butir "Hasil cek format" sebagai temuan P-FORMAT dan pakai VERDICT: REVISE bila ada; jangan memeriksa format sendiri.
+Format: baris pertama "VERDICT: APPROVE" atau "VERDICT: REVISE", lalu temuan berkode (P-FORMAT, P-GAP, P-ORDER, P-SCOPE, P-GRAIN, P-FIT, P-FACT), satu-dua kalimat dengan saran konkret. Ringkas, Bahasa Indonesia, ASCII saja. Jangan memuji.`
 // Pengaturan pelajar dari frontmatter LEARNER.md (diisi learn-profile). Tanpa frontmatter: bawaan lama (Indonesia, ASCII, Obsidian).
 const LEARNER_FM = (() => { try { return read(path.join(A, "LEARNER.md")).match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "" } catch { return "" } })()
 const setting = (k, d) => LEARNER_FM.match(new RegExp(`^${k}:\\s*([^#\\r\\n]*?)\\s*(?:#.*)?$`, "m"))?.[1] || d
@@ -236,6 +261,37 @@ const QUIZ_TUJUAN = QUIZ_SYSTEM
 - Soal cadangan ("reserves"): tepat satu untuk tiap tujuan, pendek, bersudut selain "definisi", dengan konteks dan angka yang berbeda dari soal utamanya. Dipakai bila tujuan itu belum terbukti. Tujuan menghitung atau memilih: single. Tujuan menjelaskan: cloze, atau essay pendek dengan rubric 1-2 kriteria yang dijawab 1-3 kalimat. Jangan multi.
 - Soal yang satu tidak boleh membocorkan jawaban soal lain.`)
 	.replace(/^Keluaran: HANYA JSON[\s\S]*$/m, `Keluaran: HANYA JSON {"lesson_issue": "...", "items": [...], "reserves": [...]}. Bentuk butir: {type:"single" atau "multi", concept, angle, question, options:[{label, value, misconception?}], correct:[values], explanation} atau {type:"essay" atau "cloze", concept, angle, question, rubric:[...], rubric_concepts:[...] (hanya esai), model_answer}.`)
+// Soal drill hanya diminta aplikasi (ALVAR_DRILL=1); di terminal tidak ada yang memakainya. Ditulis bersama kuis supaya materinya tidak dibaca dua kali.
+const DRILL = process.env.ALVAR_DRILL === "1"
+const DRILL_CC = `
+
+## Soal drill
+Tambahkan "drills" di JSON yang sama: tepat dua soal untuk tiap tujuan, dikerjakan setelah kuis sebagai bukti kedua. Bentuknya sama dengan soal cadangan.
+- Soal pertama memakai konsepnya langsung (angle "membedakan" atau "hitungan"). Soal kedua memindahkannya ke situasi yang tidak ada di materi maupun kuis (angle "penerapan kasus baru" atau "contoh tandingan").
+- Pakai single. Hanya untuk tujuan menjelaskan atau membuktikan, salah satunya cloze atau essay pendek yang dijawab 1-3 kalimat.
+- Angka, konteks, dan pertanyaannya berbeda dari semua soal lain. Kesulitannya datang dari penalaran, bukan dari kalimat yang berbelit.`
+/** Drill yang tidak lolos dibuang satu per satu; menolak seluruh kuis karenanya jauh lebih mahal. */
+function saringDrill(drills, open, lain) {
+	const pernah = new Set(lain.map((it) => String(it?.question).trim())), n = {}
+	return (Array.isArray(drills) ? drills : []).filter((it) => {
+		if (!open.includes(it?.concept) || it.type === "multi" || !ANGLES.includes(it.angle) || it.angle === "definisi" || pernah.has(String(it.question).trim()) || (n[it.concept] ?? 0) >= 2) return false
+		if (validateItems([it], [{ type: ["cloze", "essay"].includes(it.type) ? it.type : "single", short: true }]).some((e) => !/karakter non-ASCII/.test(e)) || formatButir(it, 1).length) return false
+		pernah.add(String(it.question).trim()); n[it.concept] = (n[it.concept] ?? 0) + 1
+		return true
+	}).map((it) => (isTyped(it) ? it : { ...it, options: shuffle(it.options) }))
+}
+const formatButir = (it, i) => {
+	const errs = []
+	if (it?.options?.length > 4) errs.push(`soal ${i}: maksimal 4 opsi`)
+	// Log di file sesi harus LaTeX: tangkap notasi ASCII di sini supaya penulis soal yang memperbaikinya, bukan tutor lewat Edit.
+	const fields = [it?.question, it?.explanation, it?.model_answer, ...(it?.rubric ?? []), ...(it?.options ?? []).map((o) => o?.label)]
+	const bad = fields.filter(asciiMath)
+	if (bad.length) errs.push(`soal ${i}: notasi matematika harus LaTeX dalam $...$ (kode di backtick), mis. "${String(bad[0]).slice(0, 60)}"`)
+	const shown = (it?.options ?? []).map((o) => view(o?.label))
+	if (new Set(shown).size !== shown.length) errs.push(`soal ${i}: dua label opsi menjadi sama setelah diubah ke ASCII`)
+	if (fields.some((f) => UNICODE_MATH.test(String(f ?? "")))) errs.push(`soal ${i}: simbol matematika Unicode; tulis dalam LaTeX $...$`)
+	return errs
+}
 const TUJUAN_BARU = `\n\n## Tujuan pembelajaran
 Node ini belum punya tujuan. Sebelum memikirkan soal, tulis "objectives" di JSON yang sama: [{"subs": ["<id subkonsep>"], "text": "..."}], 3-7 butir.
 - Baca seluruh materi dan daftar apa yang harus BISA dilakukan pelajar: tiap definisi yang dipakai, sifat atau teorema, prosedur, dan pembedaan yang mudah tertukar harus tercakup oleh salah satu tujuan. Jangan memilih hanya yang mudah dibuat soalnya.
@@ -354,6 +410,10 @@ const CMDS = {
 		const [ph, topic] = pos
 		if (!RULES[ph]) die("Fase: probe | plan | teach | review | capstone")
 		if (ph === "teach" && state.phase === "plan" && !state.planReviewed) die("Teach ditolak: rencana belum direview. Spawn alvar-plan-reviewer dulu.")
+		if (ph === "teach" && state.phase === "plan") {
+			const f = cekRencana(read(needFile()))
+			if (f.masalah.length) die(`Teach ditolak: format rencana belum benar, jadi aplikasi dan CLI tidak bisa membacanya. Perbaiki di berkas sesi atau peta, lalu ulangi (A cek-format plan untuk memeriksa):\n${cetakFormat(f)}`)
+		}
 		if (ph === "capstone") { const err = capstoneGate(CWD, topic) ?? (consistencyGate(), null); if (err) die(err) }
 		if (ph === "plan") state.planReviewed = false
 		state.phase = ph
@@ -365,9 +425,21 @@ const CMDS = {
 		const f = needFile()
 		let learner = ""
 		try { learner = read(path.join(A, "LEARNER.md")) } catch {}
-		sayPaged(`${REVIEW_CC}\n\n## Profil pelajar\n${learner || "(tidak ada)"}\n\n## Sesi (rencana)\n${read(f).split(/^## Node /m)[0]}`, "plan")
+		sayPaged(`${REVIEW_CC}\n\n## Profil pelajar\n${learner || "(tidak ada)"}\n\n## Sesi (rencana)\n${read(f).split(/^## Node /m)[0]}\n\n## Hasil cek format (mesin)\n${cetakFormat(cekRencana(read(f))) || "Lolos."}`, "plan")
 	},
 	"plan-done"() { needPaged("plan", "plan-ctx"); state.planReviewed = true; donePaged("plan"); saveState(); say("ok") },
+	// Format saja, tanpa menilai isi. plan = rencana dan peta; <node> = materi di sesi; <node> --berkas=<draf.md> = draf sebelum A lesson.
+	"cek-format"() {
+		const apa = pos[0], draf = args.find((a) => a.startsWith("--berkas="))?.slice(9), t = read(needFile())
+		if (!apa) die("Pakai: cek-format plan | cek-format <node> [--berkas=<draf.md>]")
+		let r
+		if (apa === "plan") r = cekRencana(t)
+		else if (draf) { const b = read(draf); r = cekMateri(drafNode(b, apa), apa); r.masalah.unshift(...susunanMateri(t, apa, b)) }
+		else { if (!nodeSection(t, apa)) die(`Bagian "## Node ${apa}" belum ada.`); r = cekMateri(t, apa) }
+		const isi = cetakFormat(r)
+		if (r.masalah.length) die(`Format ${apa}: ${r.masalah.length} masalah.\n${isi}`)
+		say(`Format ${apa}: lolos.${isi ? ` ${isi}` : ""}`)
+	},
 	next() {
 		const f = needFile()
 		const t = read(f)
@@ -394,6 +466,8 @@ const CMDS = {
 		if (structure.length) die(`Materi ${node} ditolak (struktur): ${structure.join("; ")}. Perbaiki lalu tulis ulang seluruh materi.`)
 		const tujuan = objectiveIssues(cur, node, objectivesOf(body, node))
 		if (tujuan.length) die(`Materi ${node} ditolak (tujuan pembelajaran): ${tujuan.join("; ")}. Tulis di awal node:\n> [!todo] Setelah ini kamu bisa\n> - **${node}-T1** (<id subkonsep>): <kemampuan yang bisa diperiksa>`)
+		const format = cekMateri(drafNode(body, node), node)
+		if (format.masalah.length) die(`Materi ${node} ditolak (format, tidak akan tampil benar):\n${cetakFormat(format)}\nPerbaiki draf, periksa dengan A cek-format ${node} --berkas=<draf>, lalu ulangi.`)
 		fs.writeFileSync(f, insertAfterNode(ensureNodeHeading(cur, node, body.match(new RegExp("^## Node " + node + "\\s*[—-]\\s*(.+?)\\s*$", "m"))?.[1] ?? ""), node, stripNodeHeading(body, node)))
 		if (state.figureOk) { delete state.figureOk; saveState() }   // izin gambar sekali pakai habis bersama materi ini
 		say(`ok ${node} (${body.length} karakter). ` + (READER === "chat"
@@ -404,6 +478,10 @@ const CMDS = {
 		const f = needFile(), node = pos[0], t = read(f), lesson = nodeSection(t, node)
 		if (!lesson) die(`Bagian "## Node ${node}" belum ada.`)
 		if (auditHabis(f, node)) die(pesanHabis(node))
+		// Dicek sebelum audit: membetulkan format sesudahnya membuat audit basi dan harus dibayar lagi.
+		const format = cekMateri(t, node)
+		format.masalah = format.masalah.filter((x) => x.bisa && !x.ringan)
+		if (format.masalah.length) die(`FORMAT: audit ${node} belum dimulai dan tidak mengurangi jatah putaran. Perbaiki dulu di berkas sesi, lalu spawn auditor lagi:\n${cetakFormat(format)}`)
 		const done = resolvedFor(t, node)
 		const akhir = putaranAudit(f, node) === MAKS_AUDIT - 1 ? "\n\nIni putaran TERAKHIR. Pastikan koreksi putaran sebelumnya benar, dan ajukan hanya fact yang pasti." : ""
 		sayPaged(`${AUDIT_CC}${akhir}\n\n## Rencana node\n${checklistOf(t, node)}\n\n## Materi\n${lessonOnly(lesson)}${done.length ? `\n\n## Sudah diperbaiki (jangan diajukan ulang)\n${done.map((d) => `- ${d}`).join("\n")}` : ""}`, `audit:${node}`)
@@ -480,7 +558,8 @@ const CMDS = {
 		// Kuis ulang: hanya subkonsep milik tujuan yang belum terbukti yang dicetak utuh.
 		const materi = fokus(tanpaKuis(lesson), diuji.length < objs.length ? [...new Set(diuji.flatMap((o) => o.subs))] : null), used = soalLama(lesson)
 		const tujuan = objs.length ? `\n\n## Tujuan yang harus diuji\n${diuji.map((o) => `- ${o.id} (${o.subs.join(", ")}): ${o.text}`).join("\n")}` : `${TUJUAN_BARU}${node}-T1, ${node}-T2, dan seterusnya. Pakai id itu di "concept" dan "rubric_concepts", dan uji semuanya.`
-		sayPaged(`${QUIZ_CC}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${materi}${tujuan}${used.length ? `\n\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
+		const drill = DRILL ? DRILL_CC : ""
+		sayPaged(`${QUIZ_CC}${drill}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${materi}${tujuan}${used.length ? `\n\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
 	},
 	"quiz-save"() {
 		needPaged(`quiz:${pos[0]}`, `quiz-ctx ${pos[0]}`)
@@ -495,19 +574,16 @@ const CMDS = {
 		const errs = [...(baru ? [...objectiveIssues(t, node, baru), ...baru.filter((o) => asciiMath(o.text) || UNICODE_MATH.test(o.text)).map((o) => `${o.id}: notasi matematika harus LaTeX dalam $...$`)] : []), ...objectiveQuizErrors(out.items, out.reserves, open),
 			// Butir ke-n melewati jumlah soal utama = cadangan.
 			...validateItems(semua, semua.map((it, i) => ({ type: ["single", "multi", "cloze", "essay"].includes(it?.type) ? it.type : "single", short: i >= out.items.length })))]
-		for (const [i, it] of semua.entries()) {
-			if (it?.options?.length > 4) errs.push(`soal ${i + 1}: maksimal 4 opsi`)
-			// Log di file sesi harus LaTeX: tangkap notasi ASCII di sini supaya penulis soal yang memperbaikinya, bukan tutor lewat Edit.
-			const fields = [it?.question, it?.explanation, it?.model_answer, ...(it?.rubric ?? []), ...(it?.options ?? []).map((o) => o?.label)]
-			const bad = fields.filter(asciiMath)
-			if (bad.length) errs.push(`soal ${i + 1}: notasi matematika harus LaTeX dalam $...$ (kode di backtick), mis. "${String(bad[0]).slice(0, 60)}"`)
-			const shown = (it?.options ?? []).map((o) => view(o?.label))
-			if (new Set(shown).size !== shown.length) errs.push(`soal ${i + 1}: dua label opsi menjadi sama setelah diubah ke ASCII`)
-			if (fields.some((f) => UNICODE_MATH.test(String(f ?? "")))) errs.push(`soal ${i + 1}: simbol matematika Unicode; tulis dalam LaTeX $...$`)
-		}
+		for (const [i, it] of semua.entries()) errs.push(...formatButir(it, i + 1))
 		// Core (dibagi dengan pi) menolak semua non-ASCII; itu memblokir bahasa beraksara non-Latin. Yang dijaga hanya simbol matematika Unicode di atas.
 		errs.splice(0, errs.length, ...errs.filter((e) => !/karakter non-ASCII/.test(e)))
-		if (errs.length) die("REJECT:\n- " + errs.join("\n- ") + "\nPerbaiki semuanya lalu kirim ulang.")
+		const drill = DRILL ? saringDrill(out.drills, open, semua) : []
+		if (drill.length) q.drills = drill
+		if (errs.length) {
+			// Drill yang sudah sah disimpan dulu, supaya perbaikan kuis tidak menulisnya lagi.
+			if (drill.length) qsave(q)
+			die("REJECT:\n- " + errs.join("\n- ") + `\nPerbaiki semuanya lalu kirim ulang.${q.drills?.length ? ' "drills" sudah tersimpan: isi "drills": [] saja.' : ""}`)
+		}
 		if (baru) {
 			// Hanya menambah daftar tujuan di bawah judul node; materi yang sudah lolos audit tidak berubah, jadi tidak diaudit ulang.
 			const lolos = audited(sf, node) === lessonOnly(nodeSection(t, node))
