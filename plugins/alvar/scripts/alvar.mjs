@@ -120,6 +120,18 @@ function cekFormat(masukan) {
 	const r = spawnSync(process.execPath, [PEMERIKSA], { input: JSON.stringify(masukan), encoding: "utf8", timeout: 60000, maxBuffer: 1e8, env: { ...process.env, RB_VAULT: CWD } })
 	try { return { masalah: JSON.parse(r.stdout) } } catch { return { lewat: `pemeriksa tampilan gagal: ${(r.stderr || r.error?.message || "").trim().split("\n").at(-1)}`, masalah: [] } }
 }
+// Ujian tahap dan kesalahan ujian dicatat aplikasi; aturan letak dan kuncinya juga di sana, supaya CLI dan aplikasi tidak pernah berbeda pendapat.
+// Aplikasi tidak ada atau gagal jalan: gerbang ini dilewati dengan peringatan di stderr, seperti cekFormat.
+const GERBANG = process.env.ALVAR_GERBANG || path.join(path.dirname(PEMERIKSA), "gerbang.mjs")
+function gerbangUjian(topik, node = "") {
+	if (!topik || !fs.existsSync(GERBANG)) return null
+	const r = spawnSync(process.execPath, [GERBANG], { input: JSON.stringify({ topik, node }), encoding: "utf8", timeout: 60000, env: { ...process.env, RB_VAULT: CWD } })
+	try { return JSON.parse(r.stdout) } catch { console.error(`(gerbang ujian dilewati: ${(r.stderr || r.error?.message || "").trim().split("\n").at(-1)})`); return null }
+}
+function tahapGate(t, node) {
+	const no = gerbangUjian(TOPIC ?? topicOf(t), node)?.kunci
+	if (no) die(`Ditolak oleh ujian tahap ${no}: ${node} baru terbuka setelah ujian itu selesai dan kesalahannya dibetulkan. Ujiannya dikerjakan pelajar di aplikasi Ruang Belajar, bukan di chat; tidak bisa dilewati dengan --lewati.`)
+}
 const petaDari = (t) => { try { return read(path.join(A, "maps", (TOPIC ?? topicOf(t)) + ".md")) } catch { return "" } }
 const cekRencana = (t) => cekFormat({ teks: t, peta: petaDari(t) })
 const cekMateri = (teks, node) => {
@@ -172,6 +184,7 @@ function dagGate(file, node) {
 	const ok = okNodes(t)
 	const preds = [...new Set(dagEdges(t).filter(([a, b]) => b === node && declared.includes(a)).map(([a]) => a))]
 	const open = preds.filter((p) => !ok.has(p))
+	tahapGate(t, node)
 	if (!open.length) return
 	if (args.includes("--lewati")) {
 		state.skipped = { ...(state.skipped ?? {}), [node]: open }
@@ -319,6 +332,7 @@ function quizGate(node) {
 
 function startQuiz(node) {
 	const { file, t } = quizGate(node)
+	tahapGate(t, node)
 	const objs = tujuanNode(t, node), l = ledgerStatus(t, node), open = objs.filter((o) => l.get(o.id) !== "locked").map((o) => o.id)
 	if (objs.length && !open.length) die(`Semua tujuan ${node} sudah terbukti di Ledger; tidak ada yang perlu diuji ulang.`)
 	return { node, file: path.basename(file), items: [], reserves: [], pending: { open } }
@@ -414,7 +428,11 @@ const CMDS = {
 			const f = cekRencana(read(needFile()))
 			if (f.masalah.length) die(`Teach ditolak: format rencana belum benar, jadi aplikasi dan CLI tidak bisa membacanya. Perbaiki di berkas sesi atau peta, lalu ulangi (A cek-format plan untuk memeriksa):\n${cetakFormat(f)}`)
 		}
-		if (ph === "capstone") { const err = capstoneGate(CWD, topic) ?? (consistencyGate(), null); if (err) die(err) }
+		if (ph === "capstone") { const err = capstoneGate(CWD, topic) ?? (consistencyGate(), null); if (err) die(err)
+			const g = gerbangUjian(topic)
+			if (g?.tahap.length) die(`Capstone ditolak: ujian tahap ${g.tahap.join(", ")} belum selesai atau belum dibetulkan. Dikerjakan pelajar di aplikasi Ruang Belajar.`)
+			if (g?.salah) die(`Capstone ditolak: ${g.salah} kesalahan ujian belum dibetulkan. Dibetulkan pelajar di lembar Tugas aplikasi Ruang Belajar.`)
+		}
 		if (ph === "plan") state.planReviewed = false
 		state.phase = ph
 		state.injected = ph
