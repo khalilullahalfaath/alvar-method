@@ -203,4 +203,11 @@ assert.match(run(JSON.stringify({ results: [{ n: 2, criteria: [1, 0.5].map((cred
 assert.match(run(JSON.stringify({ 3: [kunciAscii] }), "quiz-ans", "B"), /Nilai: awal 88, akhir 100[\s\S]*known/)
 assert.match(sesi(), /\| B\.1 \| Node B \| Q1x \| recognition \| locked \|/)
 assert.doesNotMatch(run("", "next", "B"), /tidak sinkron/)
+// drill tambahan: kunci pasti hanya untuk isian, jumlah dibatasi, yang tidak sah dibuang satu per satu, dan sesi tidak berubah
+const sebelumDrill = sesi(), isian = (concept, tag, x = {}) => ({ type: "cloze", concept, angle: "hitungan", question: `${tag}: She ____ here.`, rubric: ["bentuk tepat"], model_answer: "has lived", ...x })
+assert.match(run("", "drill-ctx", "A", "--jumlah=3"), /A-T1 \(A\.1\): menghitung satu[\s\S]*Tulis hanya soal drill: 3 soal/)
+const drills = [isian("A-T1", "satu", { answers: ["has lived", ""] }), isian("A-T9", "asing"), { ...pilihan("single", "A-T2", "d"), answers: ["x"] }, isian("A-T1", "dua"), isian("A-T1", "tiga"), isian("A-T1", "empat")]
+const jadi = JSON.parse(run(JSON.stringify({ drills }), "drill-save", "A", "--jumlah=3"))
+assert.deepEqual(jadi.map((x) => [x.concept, x.type, x.answers]), [["A-T1", "cloze", ["has lived"]], ["A-T2", "single", undefined], ["A-T1", "cloze", undefined]])
+assert.match(run('{"drills":[]}', "drill-save", "A"), /REJECT/); assert.equal(sesi(), sebelumDrill)
 console.log("smoke ok")

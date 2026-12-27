@@ -274,25 +274,39 @@ const QUIZ_TUJUAN = QUIZ_SYSTEM
 - Soal cadangan ("reserves"): tepat satu untuk tiap tujuan, pendek, bersudut selain "definisi", dengan konteks dan angka yang berbeda dari soal utamanya. Dipakai bila tujuan itu belum terbukti. Tujuan menghitung atau memilih: single. Tujuan menjelaskan: cloze, atau essay pendek dengan rubric 1-2 kriteria yang dijawab 1-3 kalimat. Jangan multi.
 - Soal yang satu tidak boleh membocorkan jawaban soal lain.`)
 	.replace(/^Keluaran: HANYA JSON[\s\S]*$/m, `Keluaran: HANYA JSON {"lesson_issue": "...", "items": [...], "reserves": [...]}. Bentuk butir: {type:"single" atau "multi", concept, angle, question, options:[{label, value, misconception?}], correct:[values], explanation} atau {type:"essay" atau "cloze", concept, angle, question, rubric:[...], rubric_concepts:[...] (hanya esai), model_answer}.`)
-// Soal drill hanya diminta aplikasi (ALVAR_DRILL=1); di terminal tidak ada yang memakainya. Ditulis bersama kuis supaya materinya tidak dibaca dua kali.
-const DRILL = process.env.ALVAR_DRILL === "1"
+// Soal drill hanya diminta aplikasi (ALVAR_DRILL = jumlah per tujuan; "1" berarti dua); di terminal tidak ada yang memakainya. Ditulis bersama kuis supaya materinya tidak dibaca dua kali.
+const DRILL = Number(process.env.ALVAR_DRILL) > 0 ? Math.min(8, Math.max(2, Math.floor(Number(process.env.ALVAR_DRILL)))) : 0
+const DRILL_BUTIR = `- Mulai dari yang memakai konsepnya langsung (angle "membedakan" atau "hitungan"), lalu pindahkan ke situasi yang tidak ada di materi maupun kuis (angle "penerapan kasus baru" atau "contoh tandingan").
+- Untuk konsep, pakai single. Hanya untuk tujuan menjelaskan atau membuktikan, satu soal boleh cloze atau essay pendek yang dijawab 1-3 kalimat.
+- Untuk keterampilan yang harus lancar dipakai (tata bahasa, menulis, kosakata, notasi, sintaks), jangan menanyakan definisi atau nama aturannya. Latih pemakaiannya: single untuk memilih kalimat atau bentuk yang tepat, dan cloze untuk mengisi bentuk yang benar, membetulkan kalimat yang salah, atau mengubah kalimat tanpa mengubah artinya. Kalimat yang ditampilkan untuk dibetulkan sesekali sudah benar.
+- Cloze yang jawabannya pasti diberi "answers": semua jawaban yang diterima, ditulis lengkap persis seperti yang harus diketik. Kode mencocokkannya tanpa AI, jadi pakai hanya bila tidak ada jawaban benar lain, dan sebutkan kata yang harus dipakai di soalnya. Selain itu jangan menulis "answers".
+- Angka, konteks, dan pertanyaannya berbeda dari semua soal lain. Kesulitannya datang dari penalaran, bukan dari kalimat yang berbelit.`
 const DRILL_CC = `
 
 ## Soal drill
-Tambahkan "drills" di JSON yang sama: tepat dua soal untuk tiap tujuan, dikerjakan setelah kuis sebagai bukti kedua. Bentuknya sama dengan soal cadangan.
-- Soal pertama memakai konsepnya langsung (angle "membedakan" atau "hitungan"). Soal kedua memindahkannya ke situasi yang tidak ada di materi maupun kuis (angle "penerapan kasus baru" atau "contoh tandingan").
-- Pakai single. Hanya untuk tujuan menjelaskan atau membuktikan, salah satunya cloze atau essay pendek yang dijawab 1-3 kalimat.
-- Angka, konteks, dan pertanyaannya berbeda dari semua soal lain. Kesulitannya datang dari penalaran, bukan dari kalimat yang berbelit.`
+Tambahkan "drills" di JSON yang sama: tepat ${DRILL} soal untuk tiap tujuan, dikerjakan setelah kuis sebagai bukti kedua. Bentuknya sama dengan soal cadangan.
+${DRILL_BUTIR}`
+const DRILL_LAGI = (n) => `
+
+## Tugas
+Tulis hanya soal drill: ${n} soal latihan untuk tujuan di atas. Tidak ada kuis, soal utama, atau soal cadangan. Bentuk tiap butir sama dengan soal cadangan.
+${DRILL_BUTIR}
+Keluaran: HANYA JSON {"drills": [...]}.`
 /** Drill yang tidak lolos dibuang satu per satu; menolak seluruh kuis karenanya jauh lebih mahal. */
-function saringDrill(drills, open, lain) {
+function saringDrill(drills, open, lain, maks) {
 	const pernah = new Set(lain.map((it) => String(it?.question).trim())), n = {}
 	return (Array.isArray(drills) ? drills : []).filter((it) => {
-		if (!open.includes(it?.concept) || it.type === "multi" || !ANGLES.includes(it.angle) || it.angle === "definisi" || pernah.has(String(it.question).trim()) || (n[it.concept] ?? 0) >= 2) return false
+		if (!open.includes(it?.concept) || it.type === "multi" || !ANGLES.includes(it.angle) || it.angle === "definisi" || pernah.has(String(it.question).trim()) || (n[it.concept] ?? 0) >= maks) return false
 		if (validateItems([it], [{ type: ["cloze", "essay"].includes(it.type) ? it.type : "single", short: true }]).some((e) => !/karakter non-ASCII/.test(e)) || formatButir(it, 1).length) return false
 		pernah.add(String(it.question).trim()); n[it.concept] = (n[it.concept] ?? 0) + 1
 		return true
-	}).map((it) => (isTyped(it) ? it : { ...it, options: shuffle(it.options) }))
+	}).map(({ answers, ...it }) => {
+		if (!isTyped(it)) return { ...it, options: shuffle(it.options) }
+		const pasti = it.type === "cloze" && Array.isArray(answers) ? answers.filter((a) => typeof a === "string" && a.trim()) : []
+		return pasti.length ? { ...it, answers: pasti } : it
+	})
 }
+const jumlahDrill = () => Math.min(40, Math.max(1, Math.floor(Number(args.find((a) => a.startsWith("--jumlah="))?.slice(9))) || 10))
 const formatButir = (it, i) => {
 	const errs = []
 	if (it?.options?.length > 4) errs.push(`soal ${i}: maksimal 4 opsi`)
@@ -579,6 +593,20 @@ const CMDS = {
 		const drill = DRILL ? DRILL_CC : ""
 		sayPaged(`${QUIZ_CC}${drill}\n\n## Checklist subkonsep\n${checklistOf(t, node)}\n\n## Materi node (termasuk klarifikasi)\n${materi}${tujuan}${used.length ? `\n\n## Soal yang sudah dipakai (jangan diulang)\n${used.join("\n")}` : ""}`, `quiz:${node}`)
 	},
+	// Soal drill tambahan atas permintaan pelajar. Tidak membuat kuis dan tidak mengubah berkas sesi; aplikasi yang menyimpannya.
+	"drill-ctx"() {
+		const node = pos[0], { t, lesson } = quizGate(node), objs = tujuanNode(t, node)
+		if (!objs.length) die(`Node ${node} belum punya tujuan pembelajaran; tujuannya ditulis bersama kuisnya.`)
+		sayPaged(`${QUIZ_CC}\n\n## Materi node (termasuk klarifikasi)\n${tanpaKuis(lesson)}\n\n## Tujuan\n${objs.map((o) => `- ${o.id} (${o.subs.join(", ")}): ${o.text}`).join("\n")}${DRILL_LAGI(jumlahDrill())}`, `drill:${node}`)
+	},
+	"drill-save"() {
+		const node = pos[0]
+		needPaged(`drill:${node}`, `drill-ctx ${node}`)
+		const { t, lesson } = quizGate(node), out = readJson(), n = jumlahDrill()
+		const soal = saringDrill(out?.drills, tujuanNode(t, node).map((o) => o.id), soalLama(lesson).map((question) => ({ question })), n).slice(0, n)
+		if (!soal.length) die('REJECT: tidak ada soal drill yang sah. Keluaran harus {"drills": [ ... ]}, "concept" berisi id tujuan, single punya 3-4 opsi dengan misconception di tiap pengecoh, cloze memuat "____" dan rubric.')
+		say(JSON.stringify(soal))
+	},
 	"quiz-save"() {
 		needPaged(`quiz:${pos[0]}`, `quiz-ctx ${pos[0]}`)
 		const q = qload(pos[0]), p = q.pending
@@ -595,7 +623,7 @@ const CMDS = {
 		for (const [i, it] of semua.entries()) errs.push(...formatButir(it, i + 1))
 		// Core (dibagi dengan pi) menolak semua non-ASCII; itu memblokir bahasa beraksara non-Latin. Yang dijaga hanya simbol matematika Unicode di atas.
 		errs.splice(0, errs.length, ...errs.filter((e) => !/karakter non-ASCII/.test(e)))
-		const drill = DRILL ? saringDrill(out.drills, open, semua) : []
+		const drill = DRILL ? saringDrill(out.drills, open, semua, DRILL) : []
 		if (drill.length) q.drills = drill
 		if (errs.length) {
 			// Drill yang sudah sah disimpan dulu, supaya perbaikan kuis tidak menulisnya lagi.
